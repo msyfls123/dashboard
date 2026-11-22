@@ -35,7 +35,7 @@ export const parking = {
             ...spots,
             ...newSpots,
           }
-          const slicedDates = sortDates(Object.keys(newSpots)).slice(0, 3)
+          const slicedDates = sortDates(Object.keys(newSpots)).reverse().slice(0, 3)
           newSpots = slicedDates.reduce((acc, date) => ({
             ...acc,
             [date]: newSpots[date]
