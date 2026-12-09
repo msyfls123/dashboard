@@ -26,4 +26,18 @@
     "binding": "CHARGING_SPOT_KV",
     "id": "443321f8b5284877befd47c212b53fa7"
   }],
+  "d1_databases": [
+    {
+      // Shared auth database owned and migrated by `@ebichu-cc/auth`; this
+      // worker only reads sessions to display the signed-in user.
+      "binding": "AUTH_DB",
+      "database_name": "auth",
+      "database_id": "c587dd5f-964d-49c4-8175-c6f2904a1e03"
+    }
+  ],
+  "vars": {
+    // Parent domain for the shared session cookie. Set to "" to scope the
+    // cookie to the current host (e.g. local/preview).
+    "COOKIE_DOMAIN": "ebichu.cc"
+  },
 }

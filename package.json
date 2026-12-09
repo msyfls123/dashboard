@@ -6,7 +6,7 @@
 		"node": ">=22.22.0"
 	},
 	"scripts": {
-		"dev": "astro dev",
+		"dev": "astro dev --port 4323",
 		"build": "astro build",
 		"preview": "astro build && astro preview",
 		"astro": "astro",
@@ -18,6 +18,7 @@
 		"@astrojs/cloudflare": "^14.4.0",
 		"@astrojs/react": "^7.0.1",
 		"@base-ui/react": "^1.9.0",
+		"@ebichu-cc/auth": "^0.1.6",
 		"@fontsource-variable/inter": "^5.3.0",
 		"@tailwindcss/vite": "^4.3.3",
 		"@types/react": "^19.3.0",

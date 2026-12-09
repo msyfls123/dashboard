@@ -8,7 +8,11 @@ import tailwindcss from '@tailwindcss/vite';
 
 // https://astro.build/config
 export default defineConfig({
-  adapter: cloudflare(),
+  adapter: cloudflare({
+    persistState: {
+      path: '../.ebichu-state'
+    }
+  }),
   security: {
     checkOrigin: false,
     actionBodySizeLimit: 20 * 1024 * 1024,

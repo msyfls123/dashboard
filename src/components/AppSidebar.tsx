@@ -1,0 +1,96 @@
+import { useIsMobile } from "@/components/hooks/use-mobile";
+import { LoginLink, UserAvatarMenu } from "@/components/UserMenu";
+import {
+  Sidebar,
+  SidebarContent,
+  SidebarFooter,
+  SidebarGroup,
+  SidebarGroupContent,
+  SidebarGroupLabel,
+  SidebarHeader,
+  SidebarMenu,
+  SidebarMenuButton,
+  SidebarMenuItem,
+  SidebarRail,
+  useSidebar,
+} from "@/components/ui/sidebar";
+
+export interface NavLink {
+  title: string;
+  url: string;
+}
+
+interface AppSidebarProps {
+  links: NavLink[];
+  user?: { email: string } | null;
+  returnTo?: string;
+}
+
+const isExternal = (url: string) => url.startsWith("http");
+
+export function AppSidebar({ links, user, returnTo }: AppSidebarProps) {
+  // The sidebar is desktop-only; mobile uses the floating header instead.
+  const isMobile = useIsMobile();
+  const { state } = useSidebar();
+  if (isMobile) return null;
+
+  const collapsed = state === "collapsed";
+
+  return (
+    <Sidebar collapsible="icon">
+      <SidebarHeader>
+        <a
+          href="/"
+          title="ebichu"
+          className={
+            collapsed
+              ? "flex h-12 items-center justify-center font-semibold"
+              : "flex h-12 items-center gap-2 px-2 font-semibold"
+          }
+        >
+          {collapsed ? (
+            <span className="text-base">❤️</span>
+          ) : (
+            <span className="truncate text-base">ebichu ❤️</span>
+          )}
+        </a>
+      </SidebarHeader>
+
+      <SidebarContent>
+        <SidebarGroup>
+          <SidebarGroupLabel>Navigation</SidebarGroupLabel>
+          <SidebarGroupContent>
+            <SidebarMenu>
+              {links.map((link) => (
+                <SidebarMenuItem key={link.title}>
+                  <SidebarMenuButton
+                    render={
+                      <a
+                        href={link.url}
+                        target={isExternal(link.url) ? "_blank" : undefined}
+                        rel={isExternal(link.url) ? "noreferrer" : undefined}
+                      />
+                    }
+                    tooltip={link.title}
+                  >
+                    <span>{link.title}</span>
+                  </SidebarMenuButton>
+                </SidebarMenuItem>
+              ))}
+            </SidebarMenu>
+          </SidebarGroupContent>
+        </SidebarGroup>
+      </SidebarContent>
+
+      <SidebarFooter>
+        {user ? (
+          <UserAvatarMenu email={user.email} variant="sidebar" />
+        ) : (
+          <LoginLink variant="sidebar" returnTo={returnTo} />
+        )}
+      </SidebarFooter>
+
+      <SidebarRail />
+    </Sidebar>
+  );
+}

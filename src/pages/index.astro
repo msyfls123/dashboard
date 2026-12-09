@@ -1,9 +1,16 @@
 ---
 import Layout from "../layouts/Layout.astro";
+import { Home } from "../components/Home";
 // @ts-ignore
 import { greetings } from "code-mantras";
 
+// Read the shared session cookie per request instead of prerendering.
+export const prerender = false;
+
 const quote = greetings();
+const user = Astro.locals.user;
+// Redirect back here after login. Absolute URL so the login app can validate it.
+const returnTo = Astro.url.href;
 
 const links = [
     {
@@ -15,8 +22,12 @@ const links = [
         url: "https://cos.ebichu.cc",
     },
     {
-        title: "Editor (WIP)",
+        title: "Editor",
         url: "https://editor.ebichu.cc",
+    },
+    {
+        title: "Flow",
+        url: "https://flow.ebichu.cc",
     },
     {
         title: "Charging Spot",
@@ -26,44 +37,11 @@ const links = [
 ---
 
 <Layout>
-    <main class="md:flex">
-        <aside class="flex-none w-full md:w-50 mb-10 mt-1">
-            {links.map((link) => (
-                <nav class="mb-1">
-                    <a
-                        href={link.url}
-                        class="hover:text-amber-50 hover:bg-emerald-600 py-1 px-2 inline-block rounded-xs"
-                        target={
-                            link.url.startsWith("http") ? "_blank" : "_self"
-                        }
-                    >
-                        {link.title}
-                    </a>
-                </nav>
-            ))}
-        </aside>
-        <article class="flex-1">
-            <section>
-                <h1
-                    data-length={quote.length}
-                    data-quote={quote}
-                    id="quote"
-                    class="font-extrabold text-5xl md:text-8xl md:pr-50"
-                >
-                    {quote}
-                </h1>
-            </section>
-        </article>
-    </main>
-    <script>
-        const element = document.getElementById("quote");
-        const range = document.createRange();
-        const selection = window.getSelection();
-
-        range.setStart(element!.childNodes[0], Number(element?.dataset.length));
-        range.collapse(true);
-
-        selection!.removeAllRanges();
-        selection!.addRange(range);
-    </script>
+    <Home
+        client:load
+        quote={quote}
+        links={links}
+        user={user ? { email: user.email } : null}
+        returnTo={returnTo}
+    />
 </Layout>
