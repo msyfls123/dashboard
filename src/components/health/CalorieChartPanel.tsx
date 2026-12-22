@@ -1,3 +1,4 @@
+import { actions } from "astro:actions";
 import * as d3 from "d3";
 import { zhCN } from "date-fns/locale/zh-CN";
 import { Footprints } from "lucide-react";
@@ -21,7 +22,7 @@ import {
   calculateStepsEnergyKcal,
   formatKcal,
 } from "@/lib/health/calories";
-import type { HealthOverview } from "@/lib/health/sync";
+import type { HealthDayData, HealthOverview } from "@/lib/health/sync";
 
 const CHART_HEIGHT = 320;
 const CHART_MARGIN = { top: 20, right: 16, bottom: 32, left: 46 };
@@ -150,16 +151,14 @@ function snapToFiveMinutes(
 
 
 function buildChartData(
-  overview: HealthOverview,
-  date: string,
-): ChartData | null {
-  const day = overview.recentDays.find((item) => item.date === date);
-  if (!day) return null;
-
-  const weightKg = overview.profile?.weightKg ?? null;
+  day: HealthDayData,
+  today: string,
+  weightKg: number | null,
+): ChartData {
+  const date = day.date;
   const startMs = dayStartForGmt8Date(date);
   let endMinute = 1440;
-  if (date === overview.today) {
+  if (date === today) {
     const elapsedMinutes = (Date.now() - startMs) / 60000;
     endMinute = Math.min(1440, Math.max(1, elapsedMinutes));
   }
@@ -296,6 +295,10 @@ export function CalorieChartPanel({
   const [selectedDate, setSelectedDate] = useState<string | null>(null);
   const [calendarMonth, setCalendarMonth] = useState<Date | null>(null);
   const [tooltip, setTooltip] = useState<ChartTooltip | null>(null);
+  const [dayDataByDate, setDayDataByDate] = useState<
+    Record<string, HealthDayData>
+  >({});
+  const [dayError, setDayError] = useState<string | null>(null);
   const [viewDomain, setViewDomain] = useState<[number, number]>([
     0,
     FULL_DAY_MINUTES,
@@ -305,12 +308,7 @@ export function CalorieChartPanel({
   const availableDates = useMemo(
     () =>
       new Set(
-        recentDays
-          .filter(
-            (day) =>
-              (day.effectiveSteps ?? 0) > 0 || day.exercises.length > 0,
-          )
-          .map((day) => day.date),
+        recentDays.filter((day) => day.hasData).map((day) => day.date),
       ),
     [recentDays],
   );
@@ -329,10 +327,71 @@ export function CalorieChartPanel({
       ? selectedDate
       : defaultDate;
 
-  const chartData = useMemo(() => {
+  const todayDayData = useMemo<HealthDayData | null>(() => {
+    if (!overview) return null;
+    return {
+      date: overview.today,
+      effectiveSteps: overview.metrics?.effectiveSteps ?? null,
+      stepsSource: overview.metrics?.stepsSource ?? null,
+      exercises: overview.exercises,
+      hasData:
+        (overview.metrics?.effectiveSteps ?? 0) > 0 ||
+        overview.exercises.length > 0,
+    };
+  }, [overview]);
+
+  const selectedDayData = useMemo<HealthDayData | null>(() => {
     if (!overview || !effectiveDate) return null;
-    return buildChartData(overview, effectiveDate);
-  }, [overview, effectiveDate]);
+    if (effectiveDate === overview.today) return todayDayData;
+    return dayDataByDate[effectiveDate] ?? null;
+  }, [dayDataByDate, effectiveDate, overview, todayDayData]);
+
+  useEffect(() => {
+    if (!overview || !effectiveDate || effectiveDate === overview.today) {
+      setDayError(null);
+      return;
+    }
+    if (dayDataByDate[effectiveDate]) {
+      setDayError(null);
+      return;
+    }
+
+    let cancelled = false;
+    setDayError(null);
+    actions.health
+      .getDay({ date: effectiveDate })
+      .then((result) => {
+        if (cancelled) return;
+        if (result.error) {
+          setDayError(result.error.message);
+          return;
+        }
+        setDayDataByDate((previous) => ({
+          ...previous,
+          [effectiveDate]: result.data,
+        }));
+      })
+      .catch((error) => {
+        if (!cancelled) {
+          setDayError(
+            error instanceof Error ? error.message : "加载日期数据失败",
+          );
+        }
+      });
+
+    return () => {
+      cancelled = true;
+    };
+  }, [dayDataByDate, effectiveDate, overview]);
+
+  const chartData = useMemo(() => {
+    if (!overview || !effectiveDate || !selectedDayData) return null;
+    return buildChartData(
+      selectedDayData,
+      overview.today,
+      overview.profile?.weightKg ?? null,
+    );
+  }, [effectiveDate, overview, selectedDayData]);
 
   const displayMonth =
     calendarMonth ??
@@ -783,7 +842,15 @@ export function CalorieChartPanel({
         <>
           <div className="mt-4 grid gap-4 lg:grid-cols-[minmax(0,1fr)_auto]">
           <div ref={setContainerElement} className="relative min-w-0">
-            {chartData?.hasData ? (
+            {dayError ? (
+              <div className="flex h-80 items-center justify-center rounded-lg border border-destructive/30 bg-destructive/5 text-sm text-destructive">
+                {dayError}
+              </div>
+            ) : !selectedDayData ? (
+              <div className="flex h-80 items-center justify-center rounded-lg border border-dashed text-sm text-muted-foreground">
+                加载日期数据中...
+              </div>
+            ) : chartData?.hasData ? (
               <>
                 <svg
                   ref={svgRef}

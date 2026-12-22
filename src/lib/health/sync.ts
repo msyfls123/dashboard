@@ -9,6 +9,12 @@ import {
   type HealthGender,
 } from "@/consts/health";
 import {
+  getCachedHealthDay,
+  invalidateHealthDayCache,
+  setCachedHealthDay,
+  type CachedHealthDay,
+} from "./cache";
+import {
   cancelHuaweiAuthorization,
   fetchHuaweiDailyMetrics,
   getHuaweiCredentials,
@@ -21,6 +27,7 @@ export type HealthSyncTrigger = "manual" | "schedule";
 
 export interface HealthEnv {
   HEALTH_DB: D1Database;
+  HEALTH_CACHE?: KVNamespace;
   HUAWEI_CLIENT_ID?: string;
   HUAWEI_CLIENT_SECRET?: string;
 }
@@ -103,6 +110,10 @@ export interface HealthDaySummary {
   date: string;
   effectiveSteps: number | null;
   stepsSource: StepsSource | null;
+  hasData: boolean;
+}
+
+export interface HealthDayData extends HealthDaySummary {
   exercises: HealthExerciseRecord[];
 }
 
@@ -555,31 +566,36 @@ async function getDailyMetricRowsForRange(
   return results ?? [];
 }
 
-async function getExerciseRecordsForRange(
+async function getExerciseDateCountsForRange(
   db: D1Database,
   userId: string,
   startIso: string,
   endIso: string,
-): Promise<HealthExerciseRecord[]> {
+): Promise<Map<string, number>> {
   const { results } = await db
     .prepare(
-      `SELECT id, type, metric_type, amount, recorded_at, created_at, updated_at
+      `SELECT recorded_at
        FROM health_exercise_records
-       WHERE user_id = ? AND recorded_at >= ? AND recorded_at < ?
-       ORDER BY recorded_at ASC, created_at ASC`,
+       WHERE user_id = ? AND recorded_at >= ? AND recorded_at < ?`,
     )
     .bind(userId, startIso, endIso)
-    .all<HealthExerciseRecordRow>();
-  return (results ?? []).map(toExerciseRecord);
+    .all<{ recorded_at: string }>();
+  const counts = new Map<string, number>();
+  for (const row of results ?? []) {
+    const date = getGmt8DateString(new Date(row.recorded_at));
+    counts.set(date, (counts.get(date) ?? 0) + 1);
+  }
+  return counts;
 }
 
-function resolveEffectiveSteps(metrics: HealthDailyMetricRow | null): {
+function resolveEffectiveStepsValues(
+  huaweiSteps: number | null,
+  manualSteps: number | null,
+): {
   manualSteps: number | null;
   effectiveSteps: number | null;
   stepsSource: StepsSource | null;
 } {
-  const huaweiSteps = metrics?.steps ?? null;
-  const manualSteps = metrics?.manual_steps ?? null;
   if (huaweiSteps !== null) {
     return {
       manualSteps,
@@ -595,6 +611,29 @@ function resolveEffectiveSteps(metrics: HealthDailyMetricRow | null): {
     };
   }
   return { manualSteps: null, effectiveSteps: null, stepsSource: null };
+}
+
+function resolveEffectiveSteps(metrics: HealthDailyMetricRow | null): {
+  manualSteps: number | null;
+  effectiveSteps: number | null;
+  stepsSource: StepsSource | null;
+} {
+  return resolveEffectiveStepsValues(
+    metrics?.steps ?? null,
+    metrics?.manual_steps ?? null,
+  );
+}
+
+async function invalidateHistoricalDayCache(
+  env: HealthEnv,
+  userId: string,
+  date: string,
+): Promise<void> {
+  // Today is never cached; only remove historical keys to avoid unnecessary
+  // KV delete operations on the free plan.
+  if (date < getGmt8DateString()) {
+    await invalidateHealthDayCache(env.HEALTH_CACHE, userId, date);
+  }
 }
 
 export async function getHealthProfile(
@@ -682,6 +721,7 @@ export async function saveManualSteps(
 
   const metrics = await getDailyMetricRow(env.HEALTH_DB, userId, date);
   const resolved = resolveEffectiveSteps(metrics);
+  await invalidateHistoricalDayCache(env, userId, date);
   return {
     date,
     ...resolved,
@@ -768,6 +808,12 @@ export async function addExerciseRecord(
     )
     .run();
 
+  await invalidateHistoricalDayCache(
+    env,
+    userId,
+    getGmt8DateString(new Date(recordedAt)),
+  );
+
   return {
     id,
     type: input.type,
@@ -796,7 +842,15 @@ export async function updateExerciseRecord(
     .run();
 
   if (!result.meta.changes) return null;
-  return await getExerciseRecord(env.HEALTH_DB, userId, id);
+  const updated = await getExerciseRecord(env.HEALTH_DB, userId, id);
+  if (updated) {
+    await invalidateHistoricalDayCache(
+      env,
+      userId,
+      getGmt8DateString(new Date(updated.recordedAt)),
+    );
+  }
+  return updated;
 }
 
 export async function deleteExerciseRecord(
@@ -804,10 +858,98 @@ export async function deleteExerciseRecord(
   userId: string,
   id: string,
 ): Promise<void> {
+  const existing = await getExerciseRecord(env.HEALTH_DB, userId, id);
+  if (!existing) return;
   await env.HEALTH_DB
     .prepare("DELETE FROM health_exercise_records WHERE id = ? AND user_id = ?")
     .bind(id, userId)
     .run();
+  await invalidateHistoricalDayCache(
+    env,
+    userId,
+    getGmt8DateString(new Date(existing.recordedAt)),
+  );
+}
+
+function toHealthDayData(
+  date: string,
+  metrics: HealthDailyMetricRow | null,
+  exercises: HealthExerciseRecord[],
+): HealthDayData {
+  const steps = resolveEffectiveSteps(metrics);
+  return {
+    date,
+    effectiveSteps: steps.effectiveSteps,
+    stepsSource: steps.stepsSource,
+    exercises,
+    hasData: (steps.effectiveSteps ?? 0) > 0 || exercises.length > 0,
+  };
+}
+
+function toHealthDayDataFromCache(day: CachedHealthDay): HealthDayData {
+  const steps = resolveEffectiveStepsValues(
+    day.metrics?.steps ?? null,
+    day.metrics?.manualSteps ?? null,
+  );
+  return {
+    date: day.date,
+    effectiveSteps: steps.effectiveSteps,
+    stepsSource: steps.stepsSource,
+    exercises: day.exercises,
+    hasData: (steps.effectiveSteps ?? 0) > 0 || day.exercises.length > 0,
+  };
+}
+
+function toCachedHealthDayFields(
+  metrics: HealthDailyMetricRow | null,
+  exercises: HealthExerciseRecord[],
+) {
+  return {
+    metrics: metrics
+      ? {
+          steps: metrics.steps,
+          manualSteps: metrics.manual_steps,
+          heartRateAvg: metrics.heart_rate_avg,
+          heartRateMin: metrics.heart_rate_min,
+          heartRateMax: metrics.heart_rate_max,
+          syncedAt: metrics.synced_at,
+        }
+      : null,
+    exercises,
+    cachedAt: new Date().toISOString(),
+  };
+}
+
+export async function getHealthDay(
+  env: HealthEnv,
+  userId: string,
+  date: string,
+): Promise<HealthDayData> {
+  const today = getGmt8DateString();
+  const isHistorical = date < today;
+
+  if (isHistorical) {
+    const cached = await getCachedHealthDay(env.HEALTH_CACHE, userId, date);
+    if (cached) {
+      return toHealthDayDataFromCache(cached);
+    }
+  }
+
+  const [metrics, exercises] = await Promise.all([
+    getDailyMetricRow(env.HEALTH_DB, userId, date),
+    getExerciseRecordsForDate(env.HEALTH_DB, userId, date),
+  ]);
+
+  if (isHistorical) {
+    await setCachedHealthDay(
+      env.HEALTH_CACHE,
+      userId,
+      date,
+      toCachedHealthDayFields(metrics, exercises),
+    );
+  }
+
+  return toHealthDayData(date, metrics, exercises);
 }
 
 export async function getHealthOverview(
@@ -816,59 +958,53 @@ export async function getHealthOverview(
 ): Promise<HealthOverview> {
   const today = getGmt8DateString();
   const recentDates = getRecentGmt8Dates(7);
-  const rangeStartIso = getGmt8DayRangeUtc(recentDates[0]).startIso;
-  const rangeEndIso = getGmt8DayRangeUtc(today).endIso;
-  const [connection, profile, metricRows, lastSync, exerciseRows] =
-    await Promise.all([
-      getHuaweiConnection(env.HEALTH_DB, userId),
-      getHealthProfile(env.HEALTH_DB, userId),
-      getDailyMetricRowsForRange(
-        env.HEALTH_DB,
-        userId,
-        recentDates[0],
-        today,
-      ),
-      env.HEALTH_DB
-        .prepare(
-          `SELECT trigger, status, message, synced_at
-           FROM health_sync_logs
-           WHERE user_id = ?
-           ORDER BY synced_at DESC
-           LIMIT 1`,
-        )
-        .bind(userId)
-        .first<HealthSyncLogRow>(),
-      getExerciseRecordsForRange(
-        env.HEALTH_DB,
-        userId,
-        rangeStartIso,
-        rangeEndIso,
-      ),
-    ]);
+  const pastStartIso = getGmt8DayRangeUtc(recentDates[0]).startIso;
+  const todayStartIso = getGmt8DayRangeUtc(today).startIso;
+  const [
+    connection,
+    profile,
+    metricRows,
+    lastSync,
+    pastExerciseCounts,
+    exercises,
+  ] = await Promise.all([
+    getHuaweiConnection(env.HEALTH_DB, userId),
+    getHealthProfile(env.HEALTH_DB, userId),
+    getDailyMetricRowsForRange(env.HEALTH_DB, userId, recentDates[0], today),
+    env.HEALTH_DB
+      .prepare(
+        `SELECT trigger, status, message, synced_at
+         FROM health_sync_logs
+         WHERE user_id = ?
+         ORDER BY synced_at DESC
+         LIMIT 1`,
+      )
+      .bind(userId)
+      .first<HealthSyncLogRow>(),
+    getExerciseDateCountsForRange(
+      env.HEALTH_DB,
+      userId,
+      pastStartIso,
+      todayStartIso,
+    ),
+    getExerciseRecordsForDate(env.HEALTH_DB, userId, today),
+  ]);
 
   const metricsByDate = new Map(metricRows.map((row) => [row.date, row]));
-  const exercisesByDate = new Map<string, HealthExerciseRecord[]>();
-  for (const record of exerciseRows) {
-    const date = getGmt8DateString(new Date(record.recordedAt));
-    const list = exercisesByDate.get(date);
-    if (list) {
-      list.push(record);
-    } else {
-      exercisesByDate.set(date, [record]);
-    }
-  }
-
   const metrics = metricsByDate.get(today) ?? null;
   const steps = resolveEffectiveSteps(metrics);
-  const exercises = exercisesByDate.get(today) ?? [];
   const recentDays = recentDates.map((date) => {
     const dayMetrics = metricsByDate.get(date) ?? null;
     const daySteps = resolveEffectiveSteps(dayMetrics);
+    const exerciseCount =
+      date === today
+        ? exercises.length
+        : (pastExerciseCounts.get(date) ?? 0);
     return {
       date,
       effectiveSteps: daySteps.effectiveSteps,
       stepsSource: daySteps.stepsSource,
-      exercises: exercisesByDate.get(date) ?? [],
+      hasData: (daySteps.effectiveSteps ?? 0) > 0 || exerciseCount > 0,
     };
   });
 

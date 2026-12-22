@@ -6,6 +6,7 @@ import {
 import { z } from "astro/zod";
 import { env } from "cloudflare:workers";
 import {
+  getRecentGmt8Dates,
   HEALTH_EXERCISE_TYPE_KEYS,
   HEALTH_PROFILE_LIMITS,
   HUAWEI_OAUTH_STATE_COOKIE,
@@ -22,6 +23,7 @@ import {
   deleteExerciseRecord,
   disconnectHuaweiForUser,
   getExerciseRecord,
+  getHealthDay,
   getHealthOverview,
   saveHealthProfile,
   saveManualSteps,
@@ -54,6 +56,22 @@ export const health = {
     handler: async (_input, context) => {
       const userId = requireUserId(context);
       return await getHealthOverview(env, userId);
+    },
+  }),
+
+  getDay: defineAction({
+    input: z.object({
+      date: z.string().regex(/^\d{4}-\d{2}-\d{2}$/),
+    }),
+    handler: async (input, context) => {
+      const userId = requireUserId(context);
+      if (!getRecentGmt8Dates(7).includes(input.date)) {
+        throw new ActionError({
+          code: "BAD_REQUEST",
+          message: "仅支持查看最近 7 天的数据",
+        });
+      }
+      return await getHealthDay(env, userId, input.date);
     },
   }),
 

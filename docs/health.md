@@ -259,7 +259,7 @@ CREATE INDEX idx_health_exercise_user_time
   - 竖向参考线按 5 分钟颗粒度步进，靠近运动记录顶点时自动吸附到该运动时刻；
   - 靠近运动记录顶点时，tooltip 额外展示该顶点的运动项目、时长/次数与耗能；
   - 支持滚轮 / 双指缩放，横向滚动或 Shift+滚轮平移可见时间段，并提供重置缩放按钮。
-- 最近 7 天查看：使用 shadcn `Calendar` 组件切换日期；既无步数也无运动记录的日期不可点击。
+- 最近 7 天查看：使用 shadcn `Calendar` 组件切换日期；既无步数也无运动记录的日期不可点击。历史日期详情按需调用 `health.getDay`，缓存方案见 `docs/health-cache.md`。
 - 历史日期按 24:00 结束展示完整一天；当天按当前时间结束。
 - Y 轴：总运动量（累计 kcal）。
 - X 轴：时间（当日 GMT+8 时间轴）。
@@ -334,7 +334,8 @@ CREATE INDEX idx_health_exercise_user_time
 
 | Action | 用途 |
 | --- | --- |
-| `health.getOverview` | 获取当前用户档案、授权状态、当日步数/心率、运动记录、同步状态、折线图所需数据（或拆分为多个只读 Action） |
+| `health.getOverview` | 获取当前用户档案、授权状态、当日步数/心率、今日运动记录、同步状态，以及最近 7 天的轻量日期摘要 |
+| `health.getDay` | 获取最近 7 天内指定日期的步数与运动记录；历史日期优先走 `HEALTH_CACHE` KV 缓存 |
 | `health.saveProfile` | 保存/更新身高、体重、出生年份、性别 |
 | `health.saveManualSteps` | 保存/清除当日手动备用步数 |
 | `health.startHuaweiAuth` | 生成授权地址 / 处理授权回调所需的 state（回调本身可为独立路由） |
