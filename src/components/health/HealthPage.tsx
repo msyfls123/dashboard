@@ -3,7 +3,12 @@ import { useCallback, useEffect, useState } from "react";
 
 import { DashboardShell } from "@/components/DashboardShell";
 import type { NavLink } from "@/components/AppSidebar";
-import { Button } from "@/components/ui/button";
+import { ExercisePanel } from "@/components/health/ExercisePanel";
+import { ProfilePanel } from "@/components/health/ProfilePanel";
+import {
+  StepsPanel,
+  type HuaweiBusyAction,
+} from "@/components/health/StepsPanel";
 import type { HealthOverview } from "@/lib/health/sync";
 
 interface HealthPageProps {
@@ -14,40 +19,22 @@ interface HealthPageProps {
   huaweiMessage?: string | null;
 }
 
-type BusyAction = "connect" | "sync" | "disconnect" | null;
-
-function formatGmt8(iso: string | null | undefined): string {
-  if (!iso) return "—";
-  const date = new Date(iso);
-  if (Number.isNaN(date.getTime())) return iso;
-  return new Intl.DateTimeFormat("zh-CN", {
-    timeZone: "Asia/Shanghai",
-    year: "numeric",
-    month: "2-digit",
-    day: "2-digit",
-    hour: "2-digit",
-    minute: "2-digit",
-    second: "2-digit",
-    hour12: false,
-  }).format(date);
-}
-
-function MetricCard({
-  label,
-  value,
-  hint,
+function PlaceholderPanel({
+  title,
+  description,
 }: {
-  label: string;
-  value: string;
-  hint?: string;
+  title: string;
+  description: string;
 }) {
   return (
-    <div className="rounded-lg border bg-muted/30 p-4">
-      <div className="text-xs text-muted-foreground">{label}</div>
-      <div className="mt-1 text-xl font-semibold">{value}</div>
-      {hint ? (
-        <div className="mt-1 text-xs text-muted-foreground">{hint}</div>
-      ) : null}
+    <div className="rounded-xl border border-dashed bg-muted/20 p-5">
+      <div className="flex items-center justify-between gap-3">
+        <h2 className="text-lg font-semibold">{title}</h2>
+        <span className="rounded-full border bg-background px-2 py-0.5 text-xs text-muted-foreground">
+          待实现
+        </span>
+      </div>
+      <p className="mt-2 text-sm text-muted-foreground">{description}</p>
     </div>
   );
 }
@@ -61,7 +48,7 @@ export function HealthPage({
 }: HealthPageProps) {
   const [overview, setOverview] = useState<HealthOverview | null>(null);
   const [loading, setLoading] = useState(true);
-  const [busy, setBusy] = useState<BusyAction>(null);
+  const [busy, setBusy] = useState<HuaweiBusyAction>(null);
   const [notice, setNotice] = useState<string | null>(
     huaweiStatus === "connected" ? "华为运动健康已连接" : null,
   );
@@ -164,139 +151,59 @@ export function HealthPage({
     }
   }, [loadOverview]);
 
-  const connection = overview?.connection ?? null;
-  const isConnected = connection?.status === "connected";
-  const isInvalid = connection?.status === "invalid";
-  const metrics = overview?.metrics ?? null;
-  const heartRateValue =
-    metrics && metrics.heartRateAvg != null
-      ? `${metrics.heartRateAvg} bpm`
-      : "—";
-  const heartRateHint =
-    metrics &&
-    (metrics.heartRateMin != null || metrics.heartRateMax != null) &&
-    metrics.heartRateAvg != null
-      ? `最低 ${metrics.heartRateMin ?? "—"} / 最高 ${metrics.heartRateMax ?? "—"} bpm`
-      : undefined;
-
   return (
     <DashboardShell links={links} user={user} returnTo={returnTo}>
-      <section className="mt-8 max-w-4xl md:mt-0">
-        <header className="mb-6">
+      <section className="mt-8 max-w-5xl space-y-5 md:mt-0">
+        <header>
           <h1 className="text-2xl font-semibold">Health</h1>
           <p className="mt-1 text-sm text-muted-foreground">
-            华为运动健康接入与每日数据同步（GMT+8）
+            个人健康数据面板（GMT+8）
           </p>
         </header>
 
         {notice ? (
-          <div className="mb-4 rounded-lg border border-emerald-200 bg-emerald-50 px-4 py-3 text-sm text-emerald-800">
+          <div className="rounded-lg border border-emerald-200 bg-emerald-50 px-4 py-3 text-sm text-emerald-800">
             {notice}
           </div>
         ) : null}
         {error ? (
-          <div className="mb-4 rounded-lg border border-destructive/30 bg-destructive/5 px-4 py-3 text-sm text-destructive">
+          <div className="rounded-lg border border-destructive/30 bg-destructive/5 px-4 py-3 text-sm text-destructive">
             {error}
           </div>
         ) : null}
 
-        <div className="rounded-xl border bg-background p-5 shadow-sm">
-          <div className="flex flex-wrap items-start justify-between gap-4">
-            <div>
-              <h2 className="text-lg font-semibold">华为运动健康</h2>
-              <p className="mt-1 text-sm text-muted-foreground">
-                {loading
-                  ? "加载中..."
-                  : !overview?.configured
-                    ? "服务端尚未配置 HUAWEI_CLIENT_ID / HUAWEI_CLIENT_SECRET"
-                    : isConnected
-                      ? `已连接 · 连接时间 ${formatGmt8(connection?.connectedAt)}`
-                      : isInvalid
-                        ? "授权已失效，请重新授权"
-                        : "未连接"}
-              </p>
-            </div>
+        <ProfilePanel
+          profile={overview?.profile ?? null}
+          loading={loading}
+          onSaved={loadOverview}
+          onNotice={setNotice}
+          onError={setError}
+        />
 
-            <div className="flex flex-wrap items-center gap-2">
-              {isConnected ? (
-                <>
-                  <Button
-                    onClick={handleSync}
-                    disabled={busy !== null || loading}
-                  >
-                    {busy === "sync" ? "同步中..." : "同步今日数据"}
-                  </Button>
-                  <Button
-                    variant="outline"
-                    onClick={handleDisconnect}
-                    disabled={busy !== null}
-                  >
-                    {busy === "disconnect" ? "断开中..." : "断开连接"}
-                  </Button>
-                </>
-              ) : (
-                <>
-                  <Button
-                    onClick={handleConnect}
-                    disabled={
-                      busy !== null || loading || !overview?.configured
-                    }
-                  >
-                    {busy === "connect"
-                      ? "跳转中..."
-                      : isInvalid
-                        ? "重新授权"
-                        : "连接华为运动健康"}
-                  </Button>
-                  {isInvalid ? (
-                    <Button
-                      variant="outline"
-                      onClick={handleDisconnect}
-                      disabled={busy !== null}
-                    >
-                      {busy === "disconnect" ? "断开中..." : "移除连接"}
-                    </Button>
-                  ) : null}
-                </>
-              )}
-            </div>
-          </div>
+        <StepsPanel
+          overview={overview}
+          loading={loading}
+          busy={busy}
+          onConnect={handleConnect}
+          onSync={handleSync}
+          onDisconnect={handleDisconnect}
+          onRefresh={loadOverview}
+          onNotice={setNotice}
+          onError={setError}
+        />
 
-          <div className="mt-5 grid gap-4 sm:grid-cols-3">
-            <MetricCard
-              label="今日步数"
-              value={
-                metrics && metrics.steps != null
-                  ? metrics.steps.toLocaleString("zh-CN")
-                  : "—"
-              }
-              hint={`日期 ${overview?.today ?? "—"}`}
-            />
-            <MetricCard
-              label="今日心率"
-              value={heartRateValue}
-              hint={heartRateHint ?? "日均 / 最低 / 最高"}
-            />
-            <MetricCard
-              label="最近同步"
-              value={formatGmt8(metrics?.syncedAt)}
-              hint={
-                overview?.lastSync
-                  ? `${overview.lastSync.status === "success" ? "成功" : "失败"} · ${formatGmt8(overview.lastSync.syncedAt)}`
-                  : undefined
-              }
-            />
-          </div>
+        <ExercisePanel
+          overview={overview}
+          loading={loading}
+          onRefresh={loadOverview}
+          onNotice={setNotice}
+          onError={setError}
+        />
 
-          {overview?.lastSync ? (
-            <p className="mt-4 text-xs text-muted-foreground">
-              最近同步记录：{overview.lastSync.trigger === "schedule" ? "定时同步" : "手动同步"}
-              {" · "}
-              {overview.lastSync.status === "success" ? "成功" : "失败"}
-              {overview.lastSync.message ? ` · ${overview.lastSync.message}` : ""}
-            </p>
-          ) : null}
-        </div>
+        <PlaceholderPanel
+          title="热量折线图"
+          description="后续将按当日步数与运动记录绘制累计耗能折线图。"
+        />
       </section>
     </DashboardShell>
   );

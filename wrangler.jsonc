@@ -1,59 +1,63 @@
 {
   "$schema": "./node_modules/wrangler/config-schema.json",
   "compatibility_date": "2026-10-12",
-  "compatibility_flags": [
-    "global_fetch_strictly_public"
-  ],
+  "compatibility_flags": ["global_fetch_strictly_public"],
   "name": "dashboard",
   "main": "./src/worker.ts",
   "assets": {
     "directory": "./dist",
-    "binding": "ASSETS"
+    "binding": "ASSETS",
   },
   "observability": {
-    "enabled": true
+    "enabled": true,
   },
   "secrets": {
     "required": [
       "ACCESS_KEY_ID",
       "SECRET_ACCESS_KEY",
       "HUAWEI_CLIENT_ID",
-      "HUAWEI_CLIENT_SECRET"
-    ]
+      "HUAWEI_CLIENT_SECRET",
+    ],
   },
   // Daily at 22:00 GMT+8 = 14:00 UTC.
   "triggers": {
-    "crons": ["0 14 * * *"]
+    "crons": ["0 14 * * *"],
   },
   "r2_buckets": [
     {
       "bucket_name": "common",
-      "binding": "bucket"
-    }
+      "binding": "bucket",
+    },
   ],
-  "kv_namespaces": [{
-    "binding": "CHARGING_SPOT_KV",
-    "id": "443321f8b5284877befd47c212b53fa7"
-  }],
+  "kv_namespaces": [
+    {
+      "binding": "CHARGING_SPOT_KV",
+      "id": "443321f8b5284877befd47c212b53fa7",
+    },
+    {
+      "binding": "HEALTH_CACHE",
+      "id": "dd81d06e220e4ff7b85459cc07e9b1cc",
+    },
+  ],
   "d1_databases": [
     {
       // Shared auth database owned and migrated by `@ebichu-cc/auth`; this
       // worker only reads sessions to display the signed-in user.
       "binding": "AUTH_DB",
       "database_name": "auth",
-      "database_id": "c587dd5f-964d-49c4-8175-c6f2904a1e03"
+      "database_id": "c587dd5f-964d-49c4-8175-c6f2904a1e03",
     },
     {
       "binding": "HEALTH_DB",
       "database_name": "misc",
       "database_id": "996b0ca1-b428-49b5-b675-a9d17d86376b",
       "migrations_dir": "./migrations/health",
-      "migrations_table": "health_migrations"
-    }
+      "migrations_table": "health_migrations",
+    },
   ],
   "vars": {
     // Parent domain for the shared session cookie. Set to "" to scope the
     // cookie to the current host (e.g. local/preview).
-    "COOKIE_DOMAIN": "ebichu.cc"
+    "COOKIE_DOMAIN": "ebichu.cc",
   },
 }

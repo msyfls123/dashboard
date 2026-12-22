@@ -1,6 +1,11 @@
 import {
   getGmt8DateString,
+  getGmt8DayRangeUtc,
+  HEALTH_EXERCISE_TYPES,
   HUAWEI_PROVIDER,
+  type HealthExerciseMetricType,
+  type HealthExerciseType,
+  type HealthGender,
 } from "@/consts/health";
 import {
   cancelHuaweiAuthorization,
@@ -34,10 +39,56 @@ export interface HuaweiConnectionRow {
 export interface HealthDailyMetricRow {
   date: string;
   steps: number | null;
+  manual_steps: number | null;
   heart_rate_avg: number | null;
   heart_rate_min: number | null;
   heart_rate_max: number | null;
   synced_at: string;
+}
+
+export interface HealthProfileRow {
+  height_cm: number;
+  weight_kg: number;
+  gender: string | null;
+  birth_year: number | null;
+  updated_at: string;
+}
+
+export interface HealthProfile {
+  heightCm: number;
+  weightKg: number;
+  gender: HealthGender | null;
+  birthYear: number | null;
+  updatedAt: string;
+}
+
+export type StepsSource = "huawei" | "manual";
+
+export interface HealthExerciseRecordRow {
+  id: string;
+  type: string;
+  metric_type: string;
+  amount: number;
+  recorded_at: string;
+  created_at: string;
+  updated_at: string;
+}
+
+export interface HealthExerciseRecord {
+  id: string;
+  type: HealthExerciseType;
+  metricType: HealthExerciseMetricType;
+  amount: number;
+  recordedAt: string;
+  createdAt: string;
+  updatedAt: string;
+}
+
+export interface ManualStepsResult {
+  date: string;
+  manualSteps: number | null;
+  effectiveSteps: number | null;
+  stepsSource: StepsSource | null;
 }
 
 export interface HealthSyncLogRow {
@@ -58,9 +109,13 @@ export interface HealthOverview {
     expiresAt: number;
     scope: string | null;
   } | null;
+  profile: HealthProfile | null;
   metrics: {
     date: string;
     steps: number | null;
+    manualSteps: number | null;
+    effectiveSteps: number | null;
+    stepsSource: StepsSource | null;
     heartRateAvg: number | null;
     heartRateMin: number | null;
     heartRateMax: number | null;
@@ -72,6 +127,7 @@ export interface HealthOverview {
     message: string | null;
     syncedAt: string;
   } | null;
+  exercises: HealthExerciseRecord[];
 }
 
 export interface HealthSyncResult {
@@ -457,32 +513,282 @@ export async function disconnectHuaweiForUser(
   await deleteConnection(env.HEALTH_DB, userId);
 }
 
+async function getDailyMetricRow(
+  db: D1Database,
+  userId: string,
+  date: string,
+): Promise<HealthDailyMetricRow | null> {
+  return await db
+    .prepare(
+      `SELECT date, steps, manual_steps, heart_rate_avg, heart_rate_min, heart_rate_max, synced_at
+       FROM health_daily_metrics
+       WHERE user_id = ? AND date = ?`,
+    )
+    .bind(userId, date)
+    .first<HealthDailyMetricRow>();
+}
+
+function resolveEffectiveSteps(metrics: HealthDailyMetricRow | null): {
+  manualSteps: number | null;
+  effectiveSteps: number | null;
+  stepsSource: StepsSource | null;
+} {
+  const huaweiSteps = metrics?.steps ?? null;
+  const manualSteps = metrics?.manual_steps ?? null;
+  if (huaweiSteps !== null) {
+    return {
+      manualSteps,
+      effectiveSteps: huaweiSteps,
+      stepsSource: "huawei",
+    };
+  }
+  if (manualSteps !== null) {
+    return {
+      manualSteps,
+      effectiveSteps: manualSteps,
+      stepsSource: "manual",
+    };
+  }
+  return { manualSteps: null, effectiveSteps: null, stepsSource: null };
+}
+
+export async function getHealthProfile(
+  db: D1Database,
+  userId: string,
+): Promise<HealthProfile | null> {
+  const row = await db
+    .prepare(
+      `SELECT height_cm, weight_kg, gender, birth_year, updated_at
+       FROM health_profiles
+       WHERE user_id = ?`, 
+    )
+    .bind(userId)
+    .first<HealthProfileRow>();
+  return row
+    ? {
+        heightCm: row.height_cm,
+        weightKg: row.weight_kg,
+        gender:
+          row.gender === "male" || row.gender === "female"
+            ? row.gender
+            : null,
+        birthYear: row.birth_year ?? null,
+        updatedAt: row.updated_at,
+      }
+    : null;
+}
+
+export async function saveHealthProfile(
+  env: HealthEnv,
+  userId: string,
+  input: {
+    heightCm: number;
+    weightKg: number;
+    gender: HealthGender;
+    birthYear: number;
+  },
+): Promise<HealthProfile> {
+  const updatedAt = new Date().toISOString();
+  await env.HEALTH_DB
+    .prepare(
+      `INSERT INTO health_profiles (user_id, height_cm, weight_kg, gender, birth_year, updated_at)
+       VALUES (?, ?, ?, ?, ?, ?)
+       ON CONFLICT(user_id) DO UPDATE SET
+         height_cm = excluded.height_cm,
+         weight_kg = excluded.weight_kg,
+         gender = excluded.gender,
+         birth_year = excluded.birth_year,
+         updated_at = excluded.updated_at`,
+    )
+    .bind(
+      userId,
+      input.heightCm,
+      input.weightKg,
+      input.gender,
+      input.birthYear,
+      updatedAt,
+    )
+    .run();
+  return {
+    heightCm: input.heightCm,
+    weightKg: input.weightKg,
+    gender: input.gender,
+    birthYear: input.birthYear,
+    updatedAt,
+  };
+}
+
+export async function saveManualSteps(
+  env: HealthEnv,
+  userId: string,
+  steps: number | null,
+  date: string = getGmt8DateString(),
+): Promise<ManualStepsResult> {
+  const updatedAt = new Date().toISOString();
+  await env.HEALTH_DB
+    .prepare(
+      `INSERT INTO health_daily_metrics (user_id, date, manual_steps, synced_at)
+       VALUES (?, ?, ?, ?)
+       ON CONFLICT(user_id, date) DO UPDATE SET
+         manual_steps = excluded.manual_steps`,
+    )
+    .bind(userId, date, steps, updatedAt)
+    .run();
+
+  const metrics = await getDailyMetricRow(env.HEALTH_DB, userId, date);
+  const resolved = resolveEffectiveSteps(metrics);
+  return {
+    date,
+    ...resolved,
+  };
+}
+
+function toExerciseRecord(row: HealthExerciseRecordRow): HealthExerciseRecord {
+  const type = row.type as HealthExerciseType;
+  const config = HEALTH_EXERCISE_TYPES[type];
+  return {
+    id: row.id,
+    type,
+    metricType: config?.metricType ?? (row.metric_type as HealthExerciseMetricType),
+    amount: row.amount,
+    recordedAt: row.recorded_at,
+    createdAt: row.created_at,
+    updatedAt: row.updated_at,
+  };
+}
+
+export async function getExerciseRecordsForDate(
+  db: D1Database,
+  userId: string,
+  date: string,
+): Promise<HealthExerciseRecord[]> {
+  const { startIso, endIso } = getGmt8DayRangeUtc(date);
+  const { results } = await db
+    .prepare(
+      `SELECT id, type, metric_type, amount, recorded_at, created_at, updated_at
+       FROM health_exercise_records
+       WHERE user_id = ? AND recorded_at >= ? AND recorded_at < ?
+       ORDER BY recorded_at ASC, created_at ASC`,
+    )
+    .bind(userId, startIso, endIso)
+    .all<HealthExerciseRecordRow>();
+  return (results ?? []).map(toExerciseRecord);
+}
+
+export async function getExerciseRecord(
+  db: D1Database,
+  userId: string,
+  id: string,
+): Promise<HealthExerciseRecord | null> {
+  const row = await db
+    .prepare(
+      `SELECT id, type, metric_type, amount, recorded_at, created_at, updated_at
+       FROM health_exercise_records
+       WHERE id = ? AND user_id = ?`,
+    )
+    .bind(id, userId)
+    .first<HealthExerciseRecordRow>();
+  return row ? toExerciseRecord(row) : null;
+}
+
+export async function addExerciseRecord(
+  env: HealthEnv,
+  userId: string,
+  input: {
+    type: HealthExerciseType;
+    amount: number;
+    recordedAt?: string;
+  },
+): Promise<HealthExerciseRecord> {
+  const now = new Date().toISOString();
+  const recordedAt = input.recordedAt ?? now;
+  const id = crypto.randomUUID();
+  const config = HEALTH_EXERCISE_TYPES[input.type];
+
+  await env.HEALTH_DB
+    .prepare(
+      `INSERT INTO health_exercise_records (
+        id, user_id, type, metric_type, amount, recorded_at, created_at, updated_at
+      ) VALUES (?, ?, ?, ?, ?, ?, ?, ?)`,
+    )
+    .bind(
+      id,
+      userId,
+      input.type,
+      config.metricType,
+      input.amount,
+      recordedAt,
+      now,
+      now,
+    )
+    .run();
+
+  return {
+    id,
+    type: input.type,
+    metricType: config.metricType,
+    amount: input.amount,
+    recordedAt,
+    createdAt: now,
+    updatedAt: now,
+  };
+}
+
+export async function updateExerciseRecord(
+  env: HealthEnv,
+  userId: string,
+  id: string,
+  amount: number,
+): Promise<HealthExerciseRecord | null> {
+  const updatedAt = new Date().toISOString();
+  const result = await env.HEALTH_DB
+    .prepare(
+      `UPDATE health_exercise_records
+       SET amount = ?, updated_at = ?
+       WHERE id = ? AND user_id = ?`,
+    )
+    .bind(amount, updatedAt, id, userId)
+    .run();
+
+  if (!result.meta.changes) return null;
+  return await getExerciseRecord(env.HEALTH_DB, userId, id);
+}
+
+export async function deleteExerciseRecord(
+  env: HealthEnv,
+  userId: string,
+  id: string,
+): Promise<void> {
+  await env.HEALTH_DB
+    .prepare("DELETE FROM health_exercise_records WHERE id = ? AND user_id = ?")
+    .bind(id, userId)
+    .run();
+}
+
 export async function getHealthOverview(
   env: HealthEnv,
   userId: string,
 ): Promise<HealthOverview> {
   const today = getGmt8DateString();
-  const [connection, metrics, lastSync] = await Promise.all([
-    getHuaweiConnection(env.HEALTH_DB, userId),
-    env.HEALTH_DB
-      .prepare(
-        `SELECT date, steps, heart_rate_avg, heart_rate_min, heart_rate_max, synced_at
-         FROM health_daily_metrics
-         WHERE user_id = ? AND date = ?`,
-      )
-      .bind(userId, today)
-      .first<HealthDailyMetricRow>(),
-    env.HEALTH_DB
-      .prepare(
-        `SELECT trigger, status, message, synced_at
-         FROM health_sync_logs
-         WHERE user_id = ?
-         ORDER BY synced_at DESC
-         LIMIT 1`,
-      )
-      .bind(userId)
-      .first<HealthSyncLogRow>(),
-  ]);
+  const [connection, profile, metrics, lastSync, exercises] = await Promise.all(
+    [
+      getHuaweiConnection(env.HEALTH_DB, userId),
+      getHealthProfile(env.HEALTH_DB, userId),
+      getDailyMetricRow(env.HEALTH_DB, userId, today),
+      env.HEALTH_DB
+        .prepare(
+          `SELECT trigger, status, message, synced_at
+           FROM health_sync_logs
+           WHERE user_id = ?
+           ORDER BY synced_at DESC
+           LIMIT 1`,
+        )
+        .bind(userId)
+        .first<HealthSyncLogRow>(),
+      getExerciseRecordsForDate(env.HEALTH_DB, userId, today),
+    ],
+  );
+  const steps = resolveEffectiveSteps(metrics);
 
   return {
     provider: HUAWEI_PROVIDER,
@@ -497,10 +803,14 @@ export async function getHealthOverview(
           scope: connection.scope,
         }
       : null,
+    profile,
     metrics: metrics
       ? {
           date: metrics.date,
           steps: metrics.steps,
+          manualSteps: steps.manualSteps,
+          effectiveSteps: steps.effectiveSteps,
+          stepsSource: steps.stepsSource,
           heartRateAvg: metrics.heart_rate_avg,
           heartRateMin: metrics.heart_rate_min,
           heartRateMax: metrics.heart_rate_max,
@@ -515,5 +825,6 @@ export async function getHealthOverview(
           syncedAt: lastSync.synced_at,
         }
       : null,
+    exercises,
   };
 }

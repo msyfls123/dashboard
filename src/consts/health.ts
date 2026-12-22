@@ -8,6 +8,18 @@ export function getGmt8DateString(date: Date = new Date()): string {
     .slice(0, 10);
 }
 
+export function getGmt8DayRangeUtc(date: string): {
+  startIso: string;
+  endIso: string;
+} {
+  const start = new Date(`${date}T00:00:00+08:00`);
+  const end = new Date(start.getTime() + 24 * 60 * 60 * 1000);
+  return {
+    startIso: start.toISOString(),
+    endIso: end.toISOString(),
+  };
+}
+
 export function toHuaweiDay(date: string): string {
   return date.replace(/-/g, "");
 }
@@ -29,6 +41,88 @@ export const HUAWEI_OAUTH_SCOPES = [
 
 export const HUAWEI_OAUTH_STATE_COOKIE = "health_huawei_oauth_state";
 export const HUAWEI_OAUTH_STATE_TTL_SECONDS = 10 * 60;
+
+export const HEALTH_GENDERS = ["male", "female"] as const;
+export type HealthGender = (typeof HEALTH_GENDERS)[number];
+export const HEALTH_GENDER_LABELS: Record<HealthGender, string> = {
+  male: "男",
+  female: "女",
+};
+
+export const HEALTH_PROFILE_LIMITS = {
+  heightCm: { min: 50, max: 250 },
+  weightKg: { min: 20, max: 300 },
+  birthYear: { min: 1900, max: new Date().getFullYear() },
+} as const;
+
+export function calculateAge(
+  birthYear: number,
+  now: Date = new Date(),
+): number {
+  return Math.max(0, now.getFullYear() - birthYear);
+}
+
+export const MANUAL_STEPS_MAX = 200000;
+
+export const HEALTH_EXERCISE_TYPE_KEYS = [
+  "running",
+  "squat",
+  "barbell_curl",
+  "pushup",
+  "crunch",
+  "plank",
+  "high_knees",
+] as const;
+
+export type HealthExerciseType = (typeof HEALTH_EXERCISE_TYPE_KEYS)[number];
+export type HealthExerciseMetricType = "duration" | "reps";
+
+export interface HealthExerciseTypeConfig {
+  label: string;
+  metricType: HealthExerciseMetricType;
+  unit: string;
+}
+
+export const HEALTH_EXERCISE_TYPES: Record<
+  HealthExerciseType,
+  HealthExerciseTypeConfig
+> = {
+  running: { label: "跑步", metricType: "duration", unit: "秒" },
+  squat: { label: "深蹲", metricType: "reps", unit: "次" },
+  barbell_curl: { label: "杠铃弯举", metricType: "reps", unit: "次" },
+  pushup: { label: "俯卧撑", metricType: "reps", unit: "次" },
+  crunch: { label: "卷腹", metricType: "reps", unit: "次" },
+  plank: { label: "平板支撑", metricType: "duration", unit: "秒" },
+  high_knees: { label: "高抬腿", metricType: "reps", unit: "次" },
+};
+
+export const HEALTH_EXERCISE_LIMITS = {
+  durationMaxSeconds: 24 * 60 * 60,
+  repsMax: 10000,
+} as const;
+
+export function validateExerciseAmount(
+  type: HealthExerciseType,
+  amount: number,
+): string | null {
+  const config = HEALTH_EXERCISE_TYPES[type];
+  if (!Number.isFinite(amount) || amount <= 0) {
+    return "请输入大于 0 的数值";
+  }
+  if (!Number.isInteger(amount)) {
+    return config.metricType === "reps" ? "次数必须为整数" : "时长必须精确到整数秒";
+  }
+  if (config.metricType === "reps") {
+    if (amount > HEALTH_EXERCISE_LIMITS.repsMax) {
+      return `次数不能超过 ${HEALTH_EXERCISE_LIMITS.repsMax}`;
+    }
+    return null;
+  }
+  if (amount > HEALTH_EXERCISE_LIMITS.durationMaxSeconds) {
+    return "时长不能超过 24 小时";
+  }
+  return null;
+}
 
 export const HUAWEI_DATA_TYPE_STEPS_DETAIL =
   "com.huawei.continuous.steps.delta";

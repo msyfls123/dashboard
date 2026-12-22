@@ -6,17 +6,27 @@ import {
 import { z } from "astro/zod";
 import { env } from "cloudflare:workers";
 import {
+  HEALTH_EXERCISE_TYPE_KEYS,
+  HEALTH_PROFILE_LIMITS,
   HUAWEI_OAUTH_STATE_COOKIE,
   HUAWEI_OAUTH_STATE_TTL_SECONDS,
+  MANUAL_STEPS_MAX,
+  validateExerciseAmount,
 } from "@/consts/health";
 import {
   buildHuaweiAuthorizeUrl,
   getHuaweiCredentials,
 } from "@/lib/health/huawei";
 import {
+  addExerciseRecord,
+  deleteExerciseRecord,
   disconnectHuaweiForUser,
+  getExerciseRecord,
   getHealthOverview,
+  saveHealthProfile,
+  saveManualSteps,
   syncHuaweiForUser,
+  updateExerciseRecord,
 } from "@/lib/health/sync";
 
 function requireUserId(context: ActionAPIContext): string {
@@ -81,6 +91,126 @@ export const health = {
           state,
         }),
       };
+    },
+  }),
+
+  saveProfile: defineAction({
+    input: z.object({
+      heightCm: z
+        .number()
+        .min(HEALTH_PROFILE_LIMITS.heightCm.min)
+        .max(HEALTH_PROFILE_LIMITS.heightCm.max),
+      weightKg: z
+        .number()
+        .min(HEALTH_PROFILE_LIMITS.weightKg.min)
+        .max(HEALTH_PROFILE_LIMITS.weightKg.max),
+      birthYear: z
+        .number()
+        .int()
+        .min(HEALTH_PROFILE_LIMITS.birthYear.min)
+        .max(HEALTH_PROFILE_LIMITS.birthYear.max),
+      gender: z.enum(["male", "female"]),
+    }),
+    handler: async (input, context) => {
+      const userId = requireUserId(context);
+      return await saveHealthProfile(env, userId, input);
+    },
+  }),
+
+  saveManualSteps: defineAction({
+    input: z.object({
+      steps: z.number().int().min(0).max(MANUAL_STEPS_MAX).nullable(),
+    }),
+    handler: async (input, context) => {
+      const userId = requireUserId(context);
+      return await saveManualSteps(env, userId, input.steps);
+    },
+  }),
+
+  addExercise: defineAction({
+    input: z.object({
+      type: z.enum(HEALTH_EXERCISE_TYPE_KEYS),
+      amount: z.number().positive(),
+      recordedAt: z.string().optional(),
+    }),
+    handler: async (input, context) => {
+      const userId = requireUserId(context);
+      const validationError = validateExerciseAmount(input.type, input.amount);
+      if (validationError) {
+        throw new ActionError({
+          code: "BAD_REQUEST",
+          message: validationError,
+        });
+      }
+
+      let recordedAt: string | undefined;
+      if (input.recordedAt) {
+        const parsed = new Date(input.recordedAt);
+        if (Number.isNaN(parsed.getTime())) {
+          throw new ActionError({
+            code: "BAD_REQUEST",
+            message: "记录时间格式无效",
+          });
+        }
+        recordedAt = parsed.toISOString();
+      }
+
+      return await addExerciseRecord(env, userId, {
+        type: input.type,
+        amount: input.amount,
+        recordedAt,
+      });
+    },
+  }),
+
+  updateExercise: defineAction({
+    input: z.object({
+      id: z.string().min(1),
+      amount: z.number().positive(),
+    }),
+    handler: async (input, context) => {
+      const userId = requireUserId(context);
+      const existing = await getExerciseRecord(env.HEALTH_DB, userId, input.id);
+      if (!existing) {
+        throw new ActionError({
+          code: "NOT_FOUND",
+          message: "运动记录不存在",
+        });
+      }
+      const validationError = validateExerciseAmount(
+        existing.type,
+        input.amount,
+      );
+      if (validationError) {
+        throw new ActionError({
+          code: "BAD_REQUEST",
+          message: validationError,
+        });
+      }
+      const updated = await updateExerciseRecord(
+        env,
+        userId,
+        input.id,
+        input.amount,
+      );
+      if (!updated) {
+        throw new ActionError({
+          code: "NOT_FOUND",
+          message: "运动记录不存在",
+        });
+      }
+      return updated;
+    },
+  }),
+
+  deleteExercise: defineAction({
+    input: z.object({
+      id: z.string().min(1),
+    }),
+    handler: async (input, context) => {
+      const userId = requireUserId(context);
+      await deleteExerciseRecord(env, userId, input.id);
+      return { ok: true };
     },
   }),
 
