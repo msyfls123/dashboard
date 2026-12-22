@@ -64,8 +64,12 @@ export const HEALTH_GENDER_LABELS: Record<HealthGender, string> = {
 export const HEALTH_PROFILE_LIMITS = {
   heightCm: { min: 50, max: 250 },
   weightKg: { min: 20, max: 300 },
-  birthYear: { min: 1900, max: new Date().getFullYear() },
+  birthYear: { min: 1900 },
 } as const;
+
+export function getBirthYearMax(now: Date = new Date()): number {
+  return now.getFullYear();
+}
 
 export function calculateAge(
   birthYear: number,

@@ -6,6 +6,7 @@ import {
 import { z } from "astro/zod";
 import { env } from "cloudflare:workers";
 import {
+  getBirthYearMax,
   getRecentGmt8Dates,
   HEALTH_EXERCISE_TYPE_KEYS,
   HEALTH_PROFILE_LIMITS,
@@ -126,7 +127,10 @@ export const health = {
         .number()
         .int()
         .min(HEALTH_PROFILE_LIMITS.birthYear.min)
-        .max(HEALTH_PROFILE_LIMITS.birthYear.max),
+        .max(2100)
+        .refine((year) => year <= getBirthYearMax(), {
+          message: "出生年份不能晚于今年",
+        }),
       gender: z.enum(["male", "female"]),
     }),
     handler: async (input, context) => {

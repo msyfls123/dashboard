@@ -5,6 +5,7 @@ import { Button } from "@/components/ui/button";
 import { Input } from "@/components/ui/input";
 import {
   calculateAge,
+  getBirthYearMax,
   HEALTH_GENDER_LABELS,
   HEALTH_GENDERS,
   HEALTH_PROFILE_LIMITS,
@@ -113,13 +114,14 @@ export function ProfilePanel({
       );
       return;
     }
+    const maxBirthYear = getBirthYearMax();
     if (
       !Number.isInteger(parsedBirthYear) ||
       parsedBirthYear < HEALTH_PROFILE_LIMITS.birthYear.min ||
-      parsedBirthYear > HEALTH_PROFILE_LIMITS.birthYear.max
+      parsedBirthYear > maxBirthYear
     ) {
       onError(
-        `出生年份需为 ${HEALTH_PROFILE_LIMITS.birthYear.min}–${HEALTH_PROFILE_LIMITS.birthYear.max} 的整数`,
+        `出生年份需为 ${HEALTH_PROFILE_LIMITS.birthYear.min}–${maxBirthYear} 的整数`,
       );
       return;
     }
@@ -227,7 +229,7 @@ export function ProfilePanel({
                 type="number"
                 inputMode="numeric"
                 min={HEALTH_PROFILE_LIMITS.birthYear.min}
-                max={HEALTH_PROFILE_LIMITS.birthYear.max}
+                max={getBirthYearMax()}
                 step="1"
                 value={birthYear}
                 onChange={(event) => setBirthYear(event.target.value)}
