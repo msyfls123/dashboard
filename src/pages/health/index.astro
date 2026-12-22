@@ -1,0 +1,29 @@
+---
+import Layout from "../../layouts/Layout.astro";
+import { HealthPage } from "../../components/health/HealthPage";
+import { NAV_LINKS } from "../../consts/nav";
+import { buildLoginHref } from "../../lib/login";
+
+// Read the shared session cookie per request instead of prerendering.
+export const prerender = false;
+
+const user = Astro.locals.user;
+if (!user) {
+  return Astro.redirect(buildLoginHref(Astro.url.href));
+}
+
+Astro.locals.title = "Health";
+const huaweiStatus = Astro.url.searchParams.get("huawei");
+const huaweiMessage = Astro.url.searchParams.get("message");
+---
+
+<Layout>
+    <HealthPage
+        client:load
+        links={NAV_LINKS}
+        user={{ email: user.email }}
+        returnTo={Astro.url.href}
+        huaweiStatus={huaweiStatus}
+        huaweiMessage={huaweiMessage}
+    />
+</Layout>

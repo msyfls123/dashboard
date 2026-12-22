@@ -17,16 +17,7 @@ import {
   SidebarMenuButton,
   SidebarMenuItem,
 } from "@/components/ui/sidebar";
-
-const loginPageUrl = import.meta.env.DEV
-  ? "http://localhost:4321/login"
-  : "https://login.ebichu.cc/login";
-
-function buildLoginHref(returnTo?: string) {
-  if (!returnTo) return loginPageUrl;
-  const separator = loginPageUrl.includes("?") ? "&" : "?";
-  return `${loginPageUrl}${separator}return_to=${encodeURIComponent(returnTo)}`;
-}
+import { buildLoginHref } from "@/lib/login";
 
 async function logout() {
   try {

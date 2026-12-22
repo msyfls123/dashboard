@@ -1,0 +1,519 @@
+import {
+  getGmt8DateString,
+  HUAWEI_PROVIDER,
+} from "@/consts/health";
+import {
+  cancelHuaweiAuthorization,
+  fetchHuaweiDailyMetrics,
+  getHuaweiCredentials,
+  HuaweiError,
+  refreshHuaweiAccessToken,
+  type HuaweiTokenResponse,
+} from "./huawei";
+
+export type HealthSyncTrigger = "manual" | "schedule";
+
+export interface HealthEnv {
+  HEALTH_DB: D1Database;
+  HUAWEI_CLIENT_ID?: string;
+  HUAWEI_CLIENT_SECRET?: string;
+}
+
+export interface HuaweiConnectionRow {
+  user_id: string;
+  provider: string;
+  access_token: string;
+  refresh_token: string | null;
+  expires_at: number;
+  scope: string | null;
+  status: string;
+  connected_at: string;
+  updated_at: string;
+}
+
+export interface HealthDailyMetricRow {
+  date: string;
+  steps: number | null;
+  heart_rate_avg: number | null;
+  heart_rate_min: number | null;
+  heart_rate_max: number | null;
+  synced_at: string;
+}
+
+export interface HealthSyncLogRow {
+  trigger: string;
+  status: string;
+  message: string | null;
+  synced_at: string;
+}
+
+export interface HealthOverview {
+  provider: typeof HUAWEI_PROVIDER;
+  configured: boolean;
+  today: string;
+  connection: {
+    status: "connected" | "invalid";
+    connectedAt: string;
+    updatedAt: string;
+    expiresAt: number;
+    scope: string | null;
+  } | null;
+  metrics: {
+    date: string;
+    steps: number | null;
+    heartRateAvg: number | null;
+    heartRateMin: number | null;
+    heartRateMax: number | null;
+    syncedAt: string;
+  } | null;
+  lastSync: {
+    trigger: string;
+    status: string;
+    message: string | null;
+    syncedAt: string;
+  } | null;
+}
+
+export interface HealthSyncResult {
+  ok: boolean;
+  date: string;
+  trigger: HealthSyncTrigger;
+  steps: number | null;
+  heartRateAvg: number | null;
+  heartRateMin: number | null;
+  heartRateMax: number | null;
+  syncedAt: string;
+  message: string;
+  requiresReauth: boolean;
+}
+
+export async function getHuaweiConnection(
+  db: D1Database,
+  userId: string,
+): Promise<HuaweiConnectionRow | null> {
+  return await db
+    .prepare(
+      "SELECT * FROM health_connections WHERE user_id = ? AND provider = ?",
+    )
+    .bind(userId, HUAWEI_PROVIDER)
+    .first<HuaweiConnectionRow>();
+}
+
+export async function saveHuaweiConnection(params: {
+  db: D1Database;
+  userId: string;
+  token: HuaweiTokenResponse;
+  now?: Date;
+}): Promise<void> {
+  const now = params.now ?? new Date();
+  const nowSeconds = Math.floor(now.getTime() / 1000);
+  const expiresAt = nowSeconds + (params.token.expires_in ?? 3600);
+  const iso = now.toISOString();
+  const scope = params.token.scope ?? null;
+  const refreshToken = params.token.refresh_token ?? null;
+
+  await params.db
+    .prepare(
+      `INSERT INTO health_connections (
+        user_id, provider, access_token, refresh_token, expires_at, scope, status, connected_at, updated_at
+      ) VALUES (?, ?, ?, ?, ?, ?, 'active', ?, ?)
+      ON CONFLICT(user_id) DO UPDATE SET
+        provider = excluded.provider,
+        access_token = excluded.access_token,
+        refresh_token = COALESCE(excluded.refresh_token, health_connections.refresh_token),
+        expires_at = excluded.expires_at,
+        scope = COALESCE(excluded.scope, health_connections.scope),
+        status = 'active',
+        updated_at = excluded.updated_at`,
+    )
+    .bind(
+      params.userId,
+      HUAWEI_PROVIDER,
+      params.token.access_token,
+      refreshToken,
+      expiresAt,
+      scope,
+      iso,
+      iso,
+    )
+    .run();
+}
+
+async function markConnectionInvalid(
+  db: D1Database,
+  userId: string,
+): Promise<void> {
+  await db
+    .prepare(
+      `UPDATE health_connections
+       SET status = 'invalid', updated_at = ?
+       WHERE user_id = ? AND provider = ?`,
+    )
+    .bind(new Date().toISOString(), userId, HUAWEI_PROVIDER)
+    .run();
+}
+
+async function deleteConnection(db: D1Database, userId: string): Promise<void> {
+  await db
+    .prepare("DELETE FROM health_connections WHERE user_id = ? AND provider = ?")
+    .bind(userId, HUAWEI_PROVIDER)
+    .run();
+}
+
+async function ensureFreshHuaweiConnection(
+  env: HealthEnv,
+  connection: HuaweiConnectionRow,
+): Promise<HuaweiConnectionRow> {
+  if (connection.status !== "active") {
+    throw new HuaweiError("华为授权已失效，请重新连接华为运动健康", "AUTH");
+  }
+
+  const nowSeconds = Math.floor(Date.now() / 1000);
+  if (connection.expires_at > nowSeconds + 60) {
+    return connection;
+  }
+
+  if (!connection.refresh_token) {
+    await markConnectionInvalid(env.HEALTH_DB, connection.user_id);
+    throw new HuaweiError("华为授权已失效，请重新连接华为运动健康", "AUTH");
+  }
+
+  const credentials = getHuaweiCredentials(env);
+  if (!credentials) {
+    throw new HuaweiError(
+      "未配置华为运动健康授权参数（HUAWEI_CLIENT_ID / HUAWEI_CLIENT_SECRET）",
+      "CONFIG",
+    );
+  }
+
+  try {
+    const token = await refreshHuaweiAccessToken({
+      refreshToken: connection.refresh_token,
+      clientId: credentials.clientId,
+      clientSecret: credentials.clientSecret,
+    });
+    const now = new Date();
+    const expiresAt = Math.floor(now.getTime() / 1000) + token.expires_in;
+    const updatedAt = now.toISOString();
+    const refreshToken = token.refresh_token ?? connection.refresh_token;
+    const scope = token.scope ?? connection.scope;
+
+    await env.HEALTH_DB
+      .prepare(
+        `UPDATE health_connections
+         SET access_token = ?, refresh_token = ?, expires_at = ?, scope = ?, status = 'active', updated_at = ?
+         WHERE user_id = ? AND provider = ?`,
+      )
+      .bind(
+        token.access_token,
+        refreshToken,
+        expiresAt,
+        scope,
+        updatedAt,
+        connection.user_id,
+        HUAWEI_PROVIDER,
+      )
+      .run();
+
+    return {
+      ...connection,
+      access_token: token.access_token,
+      refresh_token: refreshToken,
+      expires_at: expiresAt,
+      scope,
+      status: "active",
+      updated_at: updatedAt,
+    };
+  } catch (error) {
+    if (error instanceof HuaweiError && error.code === "AUTH") {
+      await markConnectionInvalid(env.HEALTH_DB, connection.user_id);
+    }
+    throw error;
+  }
+}
+
+async function upsertDailyMetrics(
+  db: D1Database,
+  params: {
+    userId: string;
+    date: string;
+    steps: number | null;
+    heartRateAvg: number | null;
+    heartRateMin: number | null;
+    heartRateMax: number | null;
+    syncedAt: string;
+  },
+): Promise<void> {
+  await db
+    .prepare(
+      `INSERT INTO health_daily_metrics (
+        user_id, date, steps, heart_rate_avg, heart_rate_min, heart_rate_max, synced_at
+      ) VALUES (?, ?, ?, ?, ?, ?, ?)
+      ON CONFLICT(user_id, date) DO UPDATE SET
+        steps = COALESCE(excluded.steps, health_daily_metrics.steps),
+        heart_rate_avg = COALESCE(excluded.heart_rate_avg, health_daily_metrics.heart_rate_avg),
+        heart_rate_min = COALESCE(excluded.heart_rate_min, health_daily_metrics.heart_rate_min),
+        heart_rate_max = COALESCE(excluded.heart_rate_max, health_daily_metrics.heart_rate_max),
+        synced_at = excluded.synced_at`,
+    )
+    .bind(
+      params.userId,
+      params.date,
+      params.steps,
+      params.heartRateAvg,
+      params.heartRateMin,
+      params.heartRateMax,
+      params.syncedAt,
+    )
+    .run();
+}
+
+async function insertSyncLog(
+  db: D1Database,
+  params: {
+    userId: string;
+    trigger: HealthSyncTrigger;
+    status: "success" | "failed";
+    message: string;
+    syncedAt: string;
+  },
+): Promise<void> {
+  await db
+    .prepare(
+      `INSERT INTO health_sync_logs (id, user_id, trigger, status, message, synced_at)
+       VALUES (?, ?, ?, ?, ?, ?)`,
+    )
+    .bind(
+      crypto.randomUUID(),
+      params.userId,
+      params.trigger,
+      params.status,
+      params.message,
+      params.syncedAt,
+    )
+    .run();
+}
+
+function formatHeartRate(
+  avg: number | null,
+  min: number | null,
+  max: number | null,
+): string | null {
+  if (avg === null && min === null && max === null) return null;
+  const parts: string[] = [];
+  if (avg !== null) parts.push(`均 ${avg}`);
+  if (min !== null) parts.push(`最低 ${min}`);
+  if (max !== null) parts.push(`最高 ${max}`);
+  return `心率：${parts.join(" / ")}`;
+}
+
+function errorMessage(error: unknown): string {
+  return error instanceof Error ? error.message : String(error);
+}
+
+export async function syncHuaweiForUser(
+  env: HealthEnv,
+  userId: string,
+  trigger: HealthSyncTrigger,
+  date: string = getGmt8DateString(),
+): Promise<HealthSyncResult> {
+  const syncedAt = new Date().toISOString();
+  let connection = await getHuaweiConnection(env.HEALTH_DB, userId);
+
+  try {
+    if (!connection) {
+      throw new HuaweiError("尚未连接华为运动健康", "NOT_CONNECTED");
+    }
+
+    connection = await ensureFreshHuaweiConnection(env, connection);
+
+    const credentials = getHuaweiCredentials(env);
+    if (!credentials) {
+      throw new HuaweiError(
+        "未配置华为运动健康授权参数（HUAWEI_CLIENT_ID / HUAWEI_CLIENT_SECRET）",
+        "CONFIG",
+      );
+    }
+
+    const metrics = await fetchHuaweiDailyMetrics({
+      accessToken: connection.access_token,
+      clientId: credentials.clientId,
+      date,
+    });
+
+    const completedAt = new Date().toISOString();
+    await upsertDailyMetrics(env.HEALTH_DB, {
+      userId,
+      date,
+      steps: metrics.steps,
+      heartRateAvg: metrics.heartRateAvg,
+      heartRateMin: metrics.heartRateMin,
+      heartRateMax: metrics.heartRateMax,
+      syncedAt: completedAt,
+    });
+
+    const messageParts = [
+      metrics.steps === null ? "步数：暂无数据" : `步数：${metrics.steps}`,
+    ];
+    const heartRateText = formatHeartRate(
+      metrics.heartRateAvg,
+      metrics.heartRateMin,
+      metrics.heartRateMax,
+    );
+    messageParts.push(heartRateText ?? "心率：暂无数据");
+    messageParts.push(...metrics.warnings);
+    const message = messageParts.join("；");
+
+    await insertSyncLog(env.HEALTH_DB, {
+      userId,
+      trigger,
+      status: "success",
+      message,
+      syncedAt: completedAt,
+    });
+
+    return {
+      ok: true,
+      date,
+      trigger,
+      steps: metrics.steps,
+      heartRateAvg: metrics.heartRateAvg,
+      heartRateMin: metrics.heartRateMin,
+      heartRateMax: metrics.heartRateMax,
+      syncedAt: completedAt,
+      message,
+      requiresReauth: false,
+    };
+  } catch (error) {
+    const requiresReauth = error instanceof HuaweiError && error.code === "AUTH";
+    if (requiresReauth && connection) {
+      await markConnectionInvalid(env.HEALTH_DB, userId).catch((markError) => {
+        console.error("Failed to mark Huawei connection invalid", markError);
+      });
+    }
+
+    const message = errorMessage(error);
+    console.error(`Huawei sync failed for user ${userId} (${trigger})`, error);
+    await insertSyncLog(env.HEALTH_DB, {
+      userId,
+      trigger,
+      status: "failed",
+      message,
+      syncedAt,
+    }).catch((logError) => {
+      console.error("Failed to write Huawei sync log", logError);
+    });
+
+    return {
+      ok: false,
+      date,
+      trigger,
+      steps: null,
+      heartRateAvg: null,
+      heartRateMin: null,
+      heartRateMax: null,
+      syncedAt,
+      message,
+      requiresReauth,
+    };
+  }
+}
+
+export async function syncAllHuaweiUsers(
+  env: HealthEnv,
+): Promise<HealthSyncResult[]> {
+  const { results } = await env.HEALTH_DB
+    .prepare(
+      "SELECT user_id FROM health_connections WHERE provider = ? AND status = 'active'",
+    )
+    .bind(HUAWEI_PROVIDER)
+    .all<{ user_id: string }>();
+
+  const syncResults: HealthSyncResult[] = [];
+  for (const row of results ?? []) {
+    const result = await syncHuaweiForUser(env, row.user_id, "schedule");
+    syncResults.push(result);
+  }
+  return syncResults;
+}
+
+export async function disconnectHuaweiForUser(
+  env: HealthEnv,
+  userId: string,
+): Promise<void> {
+  const connection = await getHuaweiConnection(env.HEALTH_DB, userId);
+  const credentials = getHuaweiCredentials(env);
+  if (connection && credentials) {
+    try {
+      const fresh = await ensureFreshHuaweiConnection(env, connection);
+      await cancelHuaweiAuthorization({
+        accessToken: fresh.access_token,
+        clientId: credentials.clientId,
+      });
+    } catch (error) {
+      console.warn("Failed to revoke Huawei authorization remotely", error);
+    }
+  }
+  await deleteConnection(env.HEALTH_DB, userId);
+}
+
+export async function getHealthOverview(
+  env: HealthEnv,
+  userId: string,
+): Promise<HealthOverview> {
+  const today = getGmt8DateString();
+  const [connection, metrics, lastSync] = await Promise.all([
+    getHuaweiConnection(env.HEALTH_DB, userId),
+    env.HEALTH_DB
+      .prepare(
+        `SELECT date, steps, heart_rate_avg, heart_rate_min, heart_rate_max, synced_at
+         FROM health_daily_metrics
+         WHERE user_id = ? AND date = ?`,
+      )
+      .bind(userId, today)
+      .first<HealthDailyMetricRow>(),
+    env.HEALTH_DB
+      .prepare(
+        `SELECT trigger, status, message, synced_at
+         FROM health_sync_logs
+         WHERE user_id = ?
+         ORDER BY synced_at DESC
+         LIMIT 1`,
+      )
+      .bind(userId)
+      .first<HealthSyncLogRow>(),
+  ]);
+
+  return {
+    provider: HUAWEI_PROVIDER,
+    configured: Boolean(getHuaweiCredentials(env)),
+    today,
+    connection: connection
+      ? {
+          status: connection.status === "active" ? "connected" : "invalid",
+          connectedAt: connection.connected_at,
+          updatedAt: connection.updated_at,
+          expiresAt: connection.expires_at,
+          scope: connection.scope,
+        }
+      : null,
+    metrics: metrics
+      ? {
+          date: metrics.date,
+          steps: metrics.steps,
+          heartRateAvg: metrics.heart_rate_avg,
+          heartRateMin: metrics.heart_rate_min,
+          heartRateMax: metrics.heart_rate_max,
+          syncedAt: metrics.synced_at,
+        }
+      : null,
+    lastSync: lastSync
+      ? {
+          trigger: lastSync.trigger,
+          status: lastSync.status,
+          message: lastSync.message,
+          syncedAt: lastSync.synced_at,
+        }
+      : null,
+  };
+}

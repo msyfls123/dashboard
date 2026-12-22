@@ -1,0 +1,6 @@
+# Copy this file to `.dev.vars` for local development. `.dev.vars` is git-ignored.
+# These values are exposed to the Worker as environment bindings.
+ACCESS_KEY_ID=
+SECRET_ACCESS_KEY=
+HUAWEI_CLIENT_ID=
+HUAWEI_CLIENT_SECRET=

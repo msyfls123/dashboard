@@ -1,0 +1,35 @@
+---
+import BaseLayout from "./Layout.astro";
+
+interface Props {
+    title: string;
+    updatedAt: string;
+}
+
+const { title, updatedAt } = Astro.props;
+Astro.locals.title = title;
+---
+
+<BaseLayout>
+    <main class="mx-auto max-w-3xl px-6 py-12 md:py-16">
+        <header class="mb-8 border-b pb-6">
+            <a
+                href="/"
+                class="text-sm text-muted-foreground transition-colors hover:text-foreground"
+            >
+                ← 返回首页
+            </a>
+            <h1 class="mt-4 text-3xl font-semibold tracking-tight">{title}</h1>
+            <p class="mt-2 text-sm text-muted-foreground">最后更新：{updatedAt}</p>
+        </header>
+
+        <article class="space-y-6 text-sm leading-7 text-foreground/90 [&_a]:text-primary [&_a]:underline [&_a]:underline-offset-4 [&_h2]:mt-8 [&_h2]:text-lg [&_h2]:font-semibold [&_h2]:text-foreground [&_h3]:mt-5 [&_h3]:text-base [&_h3]:font-medium [&_p]:text-muted-foreground [&_ul]:list-disc [&_ul]:space-y-2 [&_ul]:pl-5 [&_ul]:text-muted-foreground">
+            <slot />
+        </article>
+
+        <footer class="mt-12 flex gap-4 border-t pt-6 text-sm text-muted-foreground">
+            <a href="/privacy" class="transition-colors hover:text-foreground">隐私政策</a>
+            <a href="/termofuse" class="transition-colors hover:text-foreground">使用条款</a>
+        </footer>
+    </main>
+</BaseLayout>

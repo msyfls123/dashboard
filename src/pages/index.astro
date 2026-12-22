@@ -1,6 +1,7 @@
 ---
 import Layout from "../layouts/Layout.astro";
 import { Home } from "../components/Home";
+import { NAV_LINKS } from "../consts/nav";
 // @ts-ignore
 import { greetings } from "code-mantras";
 
@@ -12,28 +13,7 @@ const user = Astro.locals.user;
 // Redirect back here after login. Absolute URL so the login app can validate it.
 const returnTo = Astro.url.href;
 
-const links = [
-    {
-        title: "Bucket",
-        url: "/bucket",
-    },
-    {
-        title: "COS",
-        url: "https://cos.ebichu.cc",
-    },
-    {
-        title: "Editor",
-        url: "https://editor.ebichu.cc",
-    },
-    {
-        title: "Flow",
-        url: "https://flow.ebichu.cc",
-    },
-    {
-        title: "Charging Spot",
-        url: "/parking/charging",
-    },
-];
+const links = NAV_LINKS;
 ---
 
 <Layout>
