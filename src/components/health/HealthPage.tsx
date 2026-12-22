@@ -1,5 +1,10 @@
 import { actions } from "astro:actions";
-import { useCallback, useEffect, useState } from "react";
+import {
+  useCallback,
+  useEffect,
+  useState,
+  type ComponentType,
+} from "react";
 
 import { DashboardShell } from "@/components/DashboardShell";
 import type { NavLink } from "@/components/AppSidebar";
@@ -11,6 +16,18 @@ import {
 } from "@/components/health/StepsPanel";
 import type { HealthOverview } from "@/lib/health/sync";
 
+function CalorieChartFallback() {
+  return (
+    <div className="rounded-xl border bg-background p-5 shadow-sm">
+      <h2 className="text-lg font-semibold">热量折线图</h2>
+      <p className="mt-1 text-xs text-muted-foreground">
+        期望耗能线、步行耗能线与当日总耗能线；支持查看最近 7 天。
+      </p>
+      <p className="mt-5 text-sm text-muted-foreground">图表加载中...</p>
+    </div>
+  );
+}
+
 interface HealthPageProps {
   links: NavLink[];
   user: { email: string };
@@ -19,25 +36,6 @@ interface HealthPageProps {
   huaweiMessage?: string | null;
 }
 
-function PlaceholderPanel({
-  title,
-  description,
-}: {
-  title: string;
-  description: string;
-}) {
-  return (
-    <div className="rounded-xl border border-dashed bg-muted/20 p-5">
-      <div className="flex items-center justify-between gap-3">
-        <h2 className="text-lg font-semibold">{title}</h2>
-        <span className="rounded-full border bg-background px-2 py-0.5 text-xs text-muted-foreground">
-          待实现
-        </span>
-      </div>
-      <p className="mt-2 text-sm text-muted-foreground">{description}</p>
-    </div>
-  );
-}
 
 export function HealthPage({
   links,
@@ -48,6 +46,10 @@ export function HealthPage({
 }: HealthPageProps) {
   const [overview, setOverview] = useState<HealthOverview | null>(null);
   const [loading, setLoading] = useState(true);
+  const [CalorieChartPanel, setCalorieChartPanel] = useState<ComponentType<{
+    overview: HealthOverview | null;
+    loading: boolean;
+  }> | null>(null);
   const [busy, setBusy] = useState<HuaweiBusyAction>(null);
   const [notice, setNotice] = useState<string | null>(
     huaweiStatus === "connected" ? "华为运动健康已连接" : null,
@@ -67,6 +69,18 @@ export function HealthPage({
       return;
     }
     setOverview(result.data);
+  }, []);
+
+  useEffect(() => {
+    let cancelled = false;
+    void import("@/components/health/CalorieChartPanel").then((module) => {
+      if (!cancelled) {
+        setCalorieChartPanel(() => module.CalorieChartPanel);
+      }
+    });
+    return () => {
+      cancelled = true;
+    };
   }, []);
 
   useEffect(() => {
@@ -200,10 +214,11 @@ export function HealthPage({
           onError={setError}
         />
 
-        <PlaceholderPanel
-          title="热量折线图"
-          description="后续将按当日步数与运动记录绘制累计耗能折线图。"
-        />
+        {CalorieChartPanel ? (
+          <CalorieChartPanel overview={overview} loading={loading} />
+        ) : (
+          <CalorieChartFallback />
+        )}
       </section>
     </DashboardShell>
   );

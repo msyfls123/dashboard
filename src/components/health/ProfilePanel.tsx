@@ -10,6 +10,10 @@ import {
   HEALTH_PROFILE_LIMITS,
   type HealthGender,
 } from "@/consts/health";
+import {
+  formatKcal,
+  getDailyTargetCalculation,
+} from "@/lib/health/calories";
 import type { HealthProfile } from "@/lib/health/sync";
 
 interface ProfilePanelProps {
@@ -153,6 +157,9 @@ export function ProfilePanel({
   const genderLabel = profile?.gender
     ? HEALTH_GENDER_LABELS[profile.gender]
     : null;
+  const dailyTarget = profile
+    ? getDailyTargetCalculation(profile.weightKg)
+    : null;
 
   return (
     <div className="rounded-xl border bg-background p-5 shadow-sm">
@@ -289,6 +296,26 @@ export function ProfilePanel({
             }
           />
           <ProfileValue label="性别" value={genderLabel ?? "—"} />
+          {dailyTarget ? (
+            <div className="col-span-2 rounded-lg border bg-muted/20 p-3 sm:col-span-4">
+              <div className="flex flex-wrap items-end justify-between gap-x-4 gap-y-2">
+                <div className="min-w-0">
+                  <div className="text-xs font-semibold text-muted-foreground">
+                    期望热量
+                  </div>
+                  <div className="mt-1 text-xs text-muted-foreground">
+                    计算过程：{dailyTarget.formula}
+                  </div>
+                  <div className="mt-0.5 text-xs text-muted-foreground">
+                    代入：{dailyTarget.calculation}
+                  </div>
+                </div>
+                <div className="shrink-0 text-2xl font-semibold leading-none tabular-nums">
+                  {formatKcal(dailyTarget.resultKcal)}
+                </div>
+              </div>
+            </div>
+          ) : null}
         </div>
       )}
     </div>

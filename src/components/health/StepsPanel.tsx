@@ -1,6 +1,12 @@
 import { actions } from "astro:actions";
 import { useCallback, useEffect, useState } from "react";
 
+import {
+  Accordion,
+  AccordionContent,
+  AccordionItem,
+  AccordionTrigger,
+} from "@/components/ui/accordion";
 import { Button } from "@/components/ui/button";
 import { Input } from "@/components/ui/input";
 import { MANUAL_STEPS_MAX } from "@/consts/health";
@@ -139,6 +145,9 @@ export function StepsPanel({
     metrics.heartRateAvg != null
       ? `最低 ${metrics.heartRateMin ?? "—"} / 最高 ${metrics.heartRateMax ?? "—"} bpm`
       : undefined;
+  const lastSync = overview?.lastSync ?? null;
+  const lastSyncOk = lastSync ? lastSync.status === "success" : null;
+  const lastSyncTime = lastSync?.syncedAt ?? metrics?.syncedAt ?? null;
 
   return (
     <div className="rounded-xl border bg-background p-5 shadow-sm">
@@ -233,24 +242,65 @@ export function StepsPanel({
             />
           </div>
 
-          <div className="mt-3 space-y-1 text-xs text-muted-foreground/70">
-            <p>最近同步：{formatGmt8(metrics?.syncedAt)}</p>
-            {overview?.lastSync ? (
-              <p>
-                最近同步记录：
-                {overview.lastSync.trigger === "schedule"
-                  ? "定时同步"
-                  : "手动同步"}
-                {" · "}
-                {overview.lastSync.status === "success" ? "成功" : "失败"}
-                {" · "}
-                {formatGmt8(overview.lastSync.syncedAt)}
-                {overview.lastSync.message
-                  ? ` · ${overview.lastSync.message}`
-                  : ""}
-              </p>
-            ) : null}
-          </div>
+          <Accordion className="mt-3 rounded-lg border bg-muted/10 px-3 text-muted-foreground/80">
+            <AccordionItem value="huawei-sync-record" className="border-b-0">
+              <AccordionTrigger className="py-2.5 text-xs hover:no-underline">
+                <span className="flex flex-wrap items-center gap-x-3 gap-y-1">
+                  <span>最近同步</span>
+                  <span
+                    className={
+                      lastSyncOk === true
+                        ? "text-emerald-600 dark:text-emerald-400"
+                        : lastSyncOk === false
+                          ? "text-destructive"
+                          : "text-muted-foreground"
+                    }
+                  >
+                    {lastSyncOk === true
+                      ? "成功"
+                      : lastSyncOk === false
+                        ? "失败"
+                        : "暂无记录"}
+                  </span>
+                  {lastSyncTime ? (
+                    <span className="font-normal text-muted-foreground/70">
+                      {formatGmt8(lastSyncTime)}
+                    </span>
+                  ) : null}
+                </span>
+              </AccordionTrigger>
+              <AccordionContent className="pb-3 pt-0">
+                <dl className="grid gap-x-4 gap-y-1.5 text-xs sm:grid-cols-[auto_minmax(0,1fr)]">
+                  <dt className="text-muted-foreground/70">触发方式</dt>
+                  <dd>
+                    {lastSync
+                      ? lastSync.trigger === "schedule"
+                        ? "定时同步"
+                        : "手动同步"
+                      : "—"}
+                  </dd>
+                  <dt className="text-muted-foreground/70">同步结果</dt>
+                  <dd>
+                    {lastSyncOk === true
+                      ? "成功"
+                      : lastSyncOk === false
+                        ? "失败"
+                        : "—"}
+                  </dd>
+                  <dt className="text-muted-foreground/70">同步时间</dt>
+                  <dd>{formatGmt8(lastSync?.syncedAt)}</dd>
+                  <dt className="text-muted-foreground/70">数据更新时间</dt>
+                  <dd>{formatGmt8(metrics?.syncedAt)}</dd>
+                  {lastSync?.message ? (
+                    <>
+                      <dt className="text-muted-foreground/70">详细信息</dt>
+                      <dd className="wrap-break-word">{lastSync.message}</dd>
+                    </>
+                  ) : null}
+                </dl>
+              </AccordionContent>
+            </AccordionItem>
+          </Accordion>
         </div>
 
         <div className="rounded-lg border bg-muted/30 p-4">

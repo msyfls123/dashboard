@@ -1,10 +1,18 @@
 import { actions } from "astro:actions";
-import { Loader2, Pencil, Trash2 } from "lucide-react";
+import { Flame, Loader2, Pencil, Trash2 } from "lucide-react";
 import { useCallback, useState } from "react";
 
 import { ExerciseIcon } from "@/components/health/ExerciseIcon";
 import { Button } from "@/components/ui/button";
 import { Input } from "@/components/ui/input";
+import {
+  Popover,
+  PopoverContent,
+  PopoverDescription,
+  PopoverHeader,
+  PopoverTitle,
+  PopoverTrigger,
+} from "@/components/ui/popover";
 import {
   Select,
   SelectContent,
@@ -20,6 +28,10 @@ import {
   validateExerciseAmount,
   type HealthExerciseType,
 } from "@/consts/health";
+import {
+  formatKcal,
+  getExerciseEnergyCalculation,
+} from "@/lib/health/calories";
 import type { HealthExerciseRecord, HealthOverview } from "@/lib/health/sync";
 
 interface ExercisePanelProps {
@@ -128,6 +140,7 @@ export function ExercisePanel({
 
   const config = HEALTH_EXERCISE_TYPES[type];
   const records = overview?.exercises ?? [];
+  const weightKg = overview?.profile?.weightKg ?? null;
 
   const handleTypeChange = useCallback((value: unknown) => {
     if (
@@ -470,6 +483,13 @@ export function ExercisePanel({
               const recordConfig = HEALTH_EXERCISE_TYPES[record.type];
               const isEditing = editingId === record.id;
               const isPending = pendingId === record.id;
+              const energy = weightKg
+                ? getExerciseEnergyCalculation(
+                    record.type,
+                    record.amount,
+                    weightKg,
+                  )
+                : null;
               return (
                 <li
                   key={record.id}
@@ -570,6 +590,63 @@ export function ExercisePanel({
                         {formatAmount(record.amount)} {recordConfig.unit}
                       </span>
                     )}
+                    {energy ? (
+                      <Popover>
+                        <PopoverTrigger
+                          className="inline-flex cursor-pointer items-center gap-1 rounded-full border bg-muted/40 px-2 py-0.5 text-xs font-medium tabular-nums transition-colors hover:bg-muted focus-visible:border-ring focus-visible:ring-3 focus-visible:ring-ring/50 focus-visible:outline-none"
+                          title="查看热量计算逻辑"
+                          aria-label={`${recordConfig.label}热量：${formatKcal(energy.resultKcal)}，查看计算逻辑`}
+                        >
+                          <Flame className="size-3.5 text-orange-500" />
+                          {formatKcal(energy.resultKcal)}
+                        </PopoverTrigger>
+                        <PopoverContent
+                          align="end"
+                          className="w-80 max-w-[calc(100vw-2rem)]"
+                        >
+                          <PopoverHeader>
+                            <PopoverTitle>
+                              {recordConfig.label}热量估算
+                            </PopoverTitle>
+                            <PopoverDescription>
+                              按 MET（代谢当量）公式估算，实际消耗因人而异。
+                            </PopoverDescription>
+                          </PopoverHeader>
+                          <div className="space-y-2 text-xs">
+                            <div className="space-y-1 rounded-md bg-muted/50 p-2.5">
+                              <div>
+                                <span className="text-muted-foreground">
+                                  公式：
+                                </span>
+                                {energy.formula}
+                              </div>
+                              <div>
+                                <span className="text-muted-foreground">
+                                  代入：
+                                </span>
+                                {energy.calculation}
+                              </div>
+                            </div>
+                            <dl className="grid grid-cols-[auto_minmax(0,1fr)] gap-x-3 gap-y-1">
+                              <dt className="text-muted-foreground">MET</dt>
+                              <dd>{energy.met}</dd>
+                              <dt className="text-muted-foreground">体重</dt>
+                              <dd>{formatAmount(weightKg ?? 0)} kg</dd>
+                              <dt className="text-muted-foreground">本次</dt>
+                              <dd>
+                                {recordConfig.metricType === "duration"
+                                  ? formatDurationSeconds(record.amount)
+                                  : `${formatAmount(record.amount)} ${recordConfig.unit}`}
+                              </dd>
+                              <dt className="text-muted-foreground">估算耗能</dt>
+                              <dd className="font-semibold">
+                                {formatKcal(energy.resultKcal)}
+                              </dd>
+                            </dl>
+                          </div>
+                        </PopoverContent>
+                      </Popover>
+                    ) : null}
                   </div>
 
                   <div className="flex items-center gap-2">

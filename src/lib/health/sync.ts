@@ -1,6 +1,7 @@
 import {
   getGmt8DateString,
   getGmt8DayRangeUtc,
+  getRecentGmt8Dates,
   HEALTH_EXERCISE_TYPES,
   HUAWEI_PROVIDER,
   type HealthExerciseMetricType,
@@ -98,6 +99,13 @@ export interface HealthSyncLogRow {
   synced_at: string;
 }
 
+export interface HealthDaySummary {
+  date: string;
+  effectiveSteps: number | null;
+  stepsSource: StepsSource | null;
+  exercises: HealthExerciseRecord[];
+}
+
 export interface HealthOverview {
   provider: typeof HUAWEI_PROVIDER;
   configured: boolean;
@@ -128,6 +136,7 @@ export interface HealthOverview {
     syncedAt: string;
   } | null;
   exercises: HealthExerciseRecord[];
+  recentDays: HealthDaySummary[];
 }
 
 export interface HealthSyncResult {
@@ -528,6 +537,42 @@ async function getDailyMetricRow(
     .first<HealthDailyMetricRow>();
 }
 
+async function getDailyMetricRowsForRange(
+  db: D1Database,
+  userId: string,
+  startDate: string,
+  endDate: string,
+): Promise<HealthDailyMetricRow[]> {
+  const { results } = await db
+    .prepare(
+      `SELECT date, steps, manual_steps, heart_rate_avg, heart_rate_min, heart_rate_max, synced_at
+       FROM health_daily_metrics
+       WHERE user_id = ? AND date >= ? AND date <= ?
+       ORDER BY date ASC`,
+    )
+    .bind(userId, startDate, endDate)
+    .all<HealthDailyMetricRow>();
+  return results ?? [];
+}
+
+async function getExerciseRecordsForRange(
+  db: D1Database,
+  userId: string,
+  startIso: string,
+  endIso: string,
+): Promise<HealthExerciseRecord[]> {
+  const { results } = await db
+    .prepare(
+      `SELECT id, type, metric_type, amount, recorded_at, created_at, updated_at
+       FROM health_exercise_records
+       WHERE user_id = ? AND recorded_at >= ? AND recorded_at < ?
+       ORDER BY recorded_at ASC, created_at ASC`,
+    )
+    .bind(userId, startIso, endIso)
+    .all<HealthExerciseRecordRow>();
+  return (results ?? []).map(toExerciseRecord);
+}
+
 function resolveEffectiveSteps(metrics: HealthDailyMetricRow | null): {
   manualSteps: number | null;
   effectiveSteps: number | null;
@@ -770,11 +815,19 @@ export async function getHealthOverview(
   userId: string,
 ): Promise<HealthOverview> {
   const today = getGmt8DateString();
-  const [connection, profile, metrics, lastSync, exercises] = await Promise.all(
-    [
+  const recentDates = getRecentGmt8Dates(7);
+  const rangeStartIso = getGmt8DayRangeUtc(recentDates[0]).startIso;
+  const rangeEndIso = getGmt8DayRangeUtc(today).endIso;
+  const [connection, profile, metricRows, lastSync, exerciseRows] =
+    await Promise.all([
       getHuaweiConnection(env.HEALTH_DB, userId),
       getHealthProfile(env.HEALTH_DB, userId),
-      getDailyMetricRow(env.HEALTH_DB, userId, today),
+      getDailyMetricRowsForRange(
+        env.HEALTH_DB,
+        userId,
+        recentDates[0],
+        today,
+      ),
       env.HEALTH_DB
         .prepare(
           `SELECT trigger, status, message, synced_at
@@ -785,10 +838,39 @@ export async function getHealthOverview(
         )
         .bind(userId)
         .first<HealthSyncLogRow>(),
-      getExerciseRecordsForDate(env.HEALTH_DB, userId, today),
-    ],
-  );
+      getExerciseRecordsForRange(
+        env.HEALTH_DB,
+        userId,
+        rangeStartIso,
+        rangeEndIso,
+      ),
+    ]);
+
+  const metricsByDate = new Map(metricRows.map((row) => [row.date, row]));
+  const exercisesByDate = new Map<string, HealthExerciseRecord[]>();
+  for (const record of exerciseRows) {
+    const date = getGmt8DateString(new Date(record.recordedAt));
+    const list = exercisesByDate.get(date);
+    if (list) {
+      list.push(record);
+    } else {
+      exercisesByDate.set(date, [record]);
+    }
+  }
+
+  const metrics = metricsByDate.get(today) ?? null;
   const steps = resolveEffectiveSteps(metrics);
+  const exercises = exercisesByDate.get(today) ?? [];
+  const recentDays = recentDates.map((date) => {
+    const dayMetrics = metricsByDate.get(date) ?? null;
+    const daySteps = resolveEffectiveSteps(dayMetrics);
+    return {
+      date,
+      effectiveSteps: daySteps.effectiveSteps,
+      stepsSource: daySteps.stepsSource,
+      exercises: exercisesByDate.get(date) ?? [],
+    };
+  });
 
   return {
     provider: HUAWEI_PROVIDER,
@@ -826,5 +908,6 @@ export async function getHealthOverview(
         }
       : null,
     exercises,
+    recentDays,
   };
 }

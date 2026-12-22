@@ -8,6 +8,18 @@ export function getGmt8DateString(date: Date = new Date()): string {
     .slice(0, 10);
 }
 
+export function getRecentGmt8Dates(
+  days: number = 7,
+  now: Date = new Date(),
+): string[] {
+  const todayStart = new Date(`${getGmt8DateString(now)}T00:00:00+08:00`);
+  return Array.from({ length: days }, (_, index) =>
+    getGmt8DateString(
+      new Date(todayStart.getTime() - (days - 1 - index) * 24 * 60 * 60 * 1000),
+    ),
+  );
+}
+
 export function getGmt8DayRangeUtc(date: string): {
   startIso: string;
   endIso: string;
@@ -81,20 +93,71 @@ export interface HealthExerciseTypeConfig {
   label: string;
   metricType: HealthExerciseMetricType;
   unit: string;
+  met: number;
+  repsPerMinute?: number;
+  extraKcalPerRep?: number;
 }
 
 export const HEALTH_EXERCISE_TYPES: Record<
   HealthExerciseType,
   HealthExerciseTypeConfig
 > = {
-  running: { label: "跑步", metricType: "duration", unit: "秒" },
-  squat: { label: "深蹲", metricType: "reps", unit: "次" },
-  barbell_curl: { label: "杠铃弯举", metricType: "reps", unit: "次" },
-  pushup: { label: "俯卧撑", metricType: "reps", unit: "次" },
-  crunch: { label: "卷腹", metricType: "reps", unit: "次" },
-  plank: { label: "平板支撑", metricType: "duration", unit: "秒" },
-  high_knees: { label: "高抬腿", metricType: "reps", unit: "次" },
+  running: {
+    label: "跑步",
+    metricType: "duration",
+    unit: "秒",
+    met: 8.0,
+  },
+  squat: {
+    label: "深蹲",
+    metricType: "reps",
+    unit: "次",
+    met: 5.0,
+    repsPerMinute: 20,
+  },
+  barbell_curl: {
+    label: "杠铃弯举",
+    metricType: "reps",
+    unit: "次",
+    met: 3.5,
+    repsPerMinute: 15,
+    extraKcalPerRep: 0.05,
+  },
+  pushup: {
+    label: "俯卧撑",
+    metricType: "reps",
+    unit: "次",
+    met: 4.0,
+    repsPerMinute: 20,
+  },
+  crunch: {
+    label: "卷腹",
+    metricType: "reps",
+    unit: "次",
+    met: 4.0,
+    repsPerMinute: 20,
+  },
+  plank: {
+    label: "平板支撑",
+    metricType: "duration",
+    unit: "秒",
+    met: 3.0,
+  },
+  high_knees: {
+    label: "高抬腿",
+    metricType: "reps",
+    unit: "次",
+    met: 5.0,
+    repsPerMinute: 40,
+  },
 };
+
+export const HEALTH_ENERGY_CONSTANTS = {
+  targetMet: 4.0,
+  targetWeeklyMinutes: 300,
+  stepMet: 3.0,
+  stepCadencePerMinute: 100,
+} as const;
 
 export const HEALTH_EXERCISE_LIMITS = {
   durationMaxSeconds: 24 * 60 * 60,
