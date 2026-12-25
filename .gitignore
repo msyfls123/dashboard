@@ -31,3 +31,6 @@ pnpm-debug.log*
 
 # debug
 .edge-tmp/
+
+# temp
+.tmp/

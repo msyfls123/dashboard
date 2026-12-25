@@ -18,7 +18,7 @@
 		"@astrojs/cloudflare": "^14.4.0",
 		"@astrojs/react": "^7.0.1",
 		"@base-ui/react": "^1.9.0",
-		"@ebichu-cc/auth": "^0.1.6",
+		"@ebichu-cc/auth": "^0.1.7",
 		"@fontsource-variable/inter": "^5.3.0",
 		"@tailwindcss/vite": "^4.3.3",
 		"@types/react": "^19.3.0",

@@ -17,6 +17,7 @@
       "SECRET_ACCESS_KEY",
       "HUAWEI_CLIENT_ID",
       "HUAWEI_CLIENT_SECRET",
+      "TURN_SHARED_SECRET",
     ],
   },
   // Daily at 22:00 GMT+8 = 14:00 UTC.
@@ -53,6 +54,13 @@
       "database_id": "996b0ca1-b428-49b5-b675-a9d17d86376b",
       "migrations_dir": "./migrations/health",
       "migrations_table": "health_migrations",
+    },
+    {
+      "binding": "ROOM_DB",
+      "database_name": "misc",
+      "database_id": "996b0ca1-b428-49b5-b675-a9d17d86376b",
+      "migrations_dir": "./migrations/room",
+      "migrations_table": "room_migrations",
     },
   ],
   "vars": {
