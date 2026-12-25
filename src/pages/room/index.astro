@@ -1,0 +1,31 @@
+---
+import { env } from "cloudflare:workers";
+
+import Layout from "../../layouts/Layout.astro";
+import { RoomList } from "../../components/room/RoomList";
+import { NAV_LINKS } from "../../consts/nav";
+import { buildLoginHref } from "../../lib/login";
+import { listActiveRooms } from "../../lib/room/store";
+
+// Read the shared session cookie per request instead of prerendering.
+export const prerender = false;
+
+const user = Astro.locals.user;
+if (!user) {
+  return Astro.redirect(buildLoginHref(Astro.url.href));
+}
+
+const rooms = await listActiveRooms(env.ROOM_DB);
+
+Astro.locals.title = "Room";
+---
+
+<Layout>
+  <RoomList
+    client:load
+    links={NAV_LINKS}
+    user={{ email: user.email }}
+    returnTo={Astro.url.href}
+    initialRooms={rooms}
+  />
+</Layout>

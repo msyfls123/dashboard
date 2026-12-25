@@ -1,0 +1,89 @@
+---
+import { env } from "cloudflare:workers";
+
+import Layout from "../../layouts/Layout.astro";
+import { RoomPage } from "../../components/room/RoomPage";
+import { NAV_LINKS } from "../../consts/nav";
+import { buildLoginHref } from "../../lib/login";
+import { verifyRoomPassword } from "../../lib/room/password";
+import {
+  getActiveRoomParticipant,
+  getRoomParticipants,
+  getRoomRecord,
+  toRoomSummary,
+} from "../../lib/room/store";
+
+// Read the shared session cookie per request instead of prerendering.
+export const prerender = false;
+
+// Keep the room password query out of external Referer headers.
+Astro.response.headers.set("Referrer-Policy", "no-referrer");
+
+const user = Astro.locals.user;
+if (!user) {
+  return Astro.redirect(buildLoginHref(Astro.url.href));
+}
+
+const roomId = Astro.params.id;
+if (!roomId) {
+  return Astro.redirect("/room");
+}
+
+const record = await getRoomRecord(env.ROOM_DB, roomId);
+Astro.locals.title = record ? record.name : "Room";
+
+let room = null;
+let participants: Awaited<ReturnType<typeof getRoomParticipants>> = [];
+let membership: Awaited<ReturnType<typeof getActiveRoomParticipant>> = null;
+let requiresPassword = false;
+let initialPassword: string | null = null;
+let passwordError: string | null = null;
+
+if (record) {
+  if (record.status === "active") {
+    membership = await getActiveRoomParticipant(env.ROOM_DB, record.id, user.id);
+  }
+
+  const urlPassword = Astro.url.searchParams.get("password");
+  let verifiedPassword: string | null = null;
+  if (record.passwordHash && urlPassword) {
+    const verified = await verifyRoomPassword(
+      urlPassword,
+      record.passwordHash,
+      record.passwordSalt,
+    );
+    if (verified) {
+      verifiedPassword = urlPassword;
+    } else if (!membership) {
+      passwordError = "密码不正确，请重试";
+    }
+  }
+
+  requiresPassword = Boolean(record.passwordHash) && !membership;
+  initialPassword = verifiedPassword;
+
+  const canViewDetails =
+    record.status === "active" &&
+    (!requiresPassword || verifiedPassword !== null);
+  if (canViewDetails) {
+    participants = await getRoomParticipants(env.ROOM_DB, record.id);
+  }
+
+  room = toRoomSummary(record);
+}
+---
+
+<Layout>
+  <RoomPage
+    client:load
+    links={NAV_LINKS}
+    user={{ email: user.email }}
+    returnTo={Astro.url.href}
+    room={room}
+    participants={participants}
+    membership={membership}
+    requiresPassword={requiresPassword}
+    initialPassword={initialPassword}
+    passwordError={passwordError}
+  />
+</Layout>

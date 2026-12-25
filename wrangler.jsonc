@@ -40,6 +40,20 @@
       "id": "dd81d06e220e4ff7b85459cc07e9b1cc",
     },
   ],
+  "durable_objects": {
+    "bindings": [
+      {
+        "name": "CALL_ROOM",
+        "class_name": "CallRoom",
+      },
+    ],
+  },
+  "migrations": [
+    {
+      "tag": "v1",
+      "new_sqlite_classes": ["CallRoom"],
+    },
+  ],
   "d1_databases": [
     {
       // Shared auth database owned and migrated by `@ebichu-cc/auth`; this

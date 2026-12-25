@@ -29,6 +29,29 @@ export function readSessionToken(cookies: AstroCookies): string | undefined {
   return cookies.get(sessionCookie().name)?.value;
 }
 
+/**
+ * Reads the session token from a raw `Cookie` request header. Used by the
+ * Worker entry when handling WebSocket upgrades before Astro middleware runs.
+ */
+export function readSessionTokenFromCookieHeader(
+  cookieHeader: string | null,
+): string | undefined {
+  if (!cookieHeader) return undefined;
+  const name = sessionCookie().name;
+  for (const part of cookieHeader.split(";")) {
+    const separator = part.indexOf("=");
+    if (separator === -1) continue;
+    if (part.slice(0, separator).trim() !== name) continue;
+    const rawValue = part.slice(separator + 1).trim();
+    try {
+      return decodeURIComponent(rawValue);
+    } catch {
+      return rawValue;
+    }
+  }
+  return undefined;
+}
+
 export function clearSessionCookie(cookies: AstroCookies): void {
   cookies.delete(sessionCookie().name, attributes(sessionCookie()));
 }

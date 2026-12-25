@@ -25,4 +25,8 @@ export const NAV_LINKS: NavLink[] = [
     title: "Health",
     url: "/health",
   },
+  {
+    title: "Room",
+    url: "/room",
+  },
 ];

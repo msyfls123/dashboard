@@ -1,8 +1,20 @@
 import serverEntry from "@astrojs/cloudflare/entrypoints/server";
 import { syncAllHuaweiUsers } from "./lib/health/sync";
+import { CallRoom } from "./lib/room/call-room";
+import { handleRoomWebSocketRequest } from "./lib/room/ws-route";
+
+export { CallRoom };
 
 export default {
-  fetch: serverEntry.fetch,
+  async fetch(
+    request: Request,
+    env: Env,
+    ctx: ExecutionContext,
+  ): Promise<Response> {
+    const wsResponse = await handleRoomWebSocketRequest(request, env);
+    if (wsResponse) return wsResponse;
+    return serverEntry.fetch(request, env, ctx);
+  },
 
   async scheduled(
     _controller: ScheduledController,

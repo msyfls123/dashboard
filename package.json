@@ -12,6 +12,8 @@
 		"astro": "astro",
 		"generate-types": "wrangler types",
 		"deploy": "astro build && wrangler deploy",
+		"room:migrate:local": "wrangler d1 migrations apply ROOM_DB --local --persist-to ../.ebichu-state",
+		"room:migrate:remote": "wrangler d1 migrations apply ROOM_DB --remote",
 		"cf-typegen": "wrangler types"
 	},
 	"dependencies": {
