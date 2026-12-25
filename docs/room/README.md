@@ -461,10 +461,12 @@ Authorization: Bearer <token>   # 原生客户端；浏览器可用同源 Cookie
 
 ```ts
 const iceServers = [
-  { urls: "stun:stun.l.google.com:19302" },
+  ...DEFAULT_ICE_SERVERS,
   ...credentials.iceServers,
 ];
 ```
+
+其中 `DEFAULT_ICE_SERVERS` 包含 Google / Cloudflare / Twilio 的公共 STUN，以及 `openrelay.metered.ca` 的公共 TURN fallback；`/api/turn-credentials` 返回的私有 TURN 凭据追加在后。
 
 - 同一场通话/同一个 PeerConnection 复用同一组 TURN 凭据，不要每次 ICE candidate 都请求。
 - TURN 凭据有效期 4 小时；长时间通话或重连时，如临近过期重新请求并重建连接。

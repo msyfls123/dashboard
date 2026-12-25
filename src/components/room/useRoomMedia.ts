@@ -5,6 +5,7 @@ import {
   analyzePeerStats,
   applyLocalVideoConstraints,
   applyVideoSenderBitrate,
+  DEFAULT_ICE_SERVERS,
   fetchIceServers,
   type VideoResolutionKey,
 } from "@/lib/room/media";
@@ -13,9 +14,106 @@ import type { QualityPolicy } from "@/lib/room/types";
 const STATS_POLL_INTERVAL_MS = 3000;
 const ADAPTIVE_DOWN_BANDWIDTH = 900_000;
 const ADAPTIVE_UP_BANDWIDTH = 1_200_000;
-const FALLBACK_STUN: RTCIceServer[] = [
-  { urls: "stun:stun.l.google.com:19302" },
-];
+const FALLBACK_STUN: RTCIceServer[] = DEFAULT_ICE_SERVERS;
+const DEBUG_TIME_FORMATTER = new Intl.DateTimeFormat("zh-CN", {
+  hour12: false,
+});
+const AUDIO_LEVEL_QUANTIZE = 50;
+const DEBUG_ERROR_DEDUPE_MS = 1500;
+
+type AudioLevelListener = (level: number) => void;
+
+class AudioLevelStore {
+  private levels = new Map<string, number>();
+  private listeners = new Map<string, Set<AudioLevelListener>>();
+
+  get(userId: string): number {
+    return this.levels.get(userId) ?? 0;
+  }
+
+  set(userId: string, rawLevel: number): void {
+    const level = Math.min(
+      1,
+      Math.max(
+        0,
+        Math.round(rawLevel * AUDIO_LEVEL_QUANTIZE) / AUDIO_LEVEL_QUANTIZE,
+      ),
+    );
+    if ((this.levels.get(userId) ?? 0) === level) return;
+    this.levels.set(userId, level);
+    const listeners = this.listeners.get(userId);
+    if (!listeners) return;
+    for (const listener of listeners) listener(level);
+  }
+
+  subscribe(userId: string, listener: AudioLevelListener): () => void {
+    let listeners = this.listeners.get(userId);
+    if (!listeners) {
+      listeners = new Set();
+      this.listeners.set(userId, listeners);
+    }
+    listeners.add(listener);
+    listener(this.get(userId));
+    return () => {
+      listeners?.delete(listener);
+      if (listeners && listeners.size === 0) {
+        this.listeners.delete(userId);
+      }
+    };
+  }
+
+  clear(): void {
+    for (const userId of Array.from(this.levels.keys())) {
+      this.set(userId, 0);
+    }
+  }
+}
+
+type DebugInfoListener = () => void;
+
+class DebugInfoStore {
+  private snapshot: RoomDebugInfo;
+  private listeners = new Set<DebugInfoListener>();
+
+  constructor(initial: RoomDebugInfo) {
+    this.snapshot = initial;
+  }
+
+  readonly getSnapshot = (): RoomDebugInfo => this.snapshot;
+
+  readonly subscribe = (listener: DebugInfoListener): (() => void) => {
+    this.listeners.add(listener);
+    return () => {
+      this.listeners.delete(listener);
+    };
+  };
+
+  set(next: RoomDebugInfo): void {
+    this.snapshot = next;
+    for (const listener of this.listeners) listener();
+  }
+}
+
+function createInitialDebugInfo(): RoomDebugInfo {
+  return {
+    iceServers: summarizeIceServers(FALLBACK_STUN),
+    iceServersUpdatedAt: null,
+    iceTransportPolicy: "all",
+    peers: [],
+    errors: [],
+    updatedAt: new Date().toISOString(),
+  };
+}
+
+const EMPTY_DEBUG_INFO: RoomDebugInfo = createInitialDebugInfo();
+
+interface AudioMonitor {
+  streamId: string;
+  source: MediaStreamAudioSourceNode;
+  analyser: AnalyserNode;
+  silentGain: GainNode;
+  data: Uint8Array<ArrayBuffer>;
+}
 
 interface PeerEntry {
   pc: RTCPeerConnection;
@@ -26,6 +124,8 @@ interface PeerEntry {
   pendingCandidates: RTCIceCandidateInit[];
   remoteStream: MediaStream;
   closed: boolean;
+  iceRestartTimer: number | null;
+  iceRestartAttempts: number;
 }
 
 interface StartPeerOptions {
@@ -38,6 +138,65 @@ export interface RemoteMediaState {
   microphone: boolean;
 }
 
+export interface IceServerDebugInfo {
+  urls: string[];
+  username?: string;
+  hasCredential: boolean;
+}
+
+export interface PeerDebugInfo {
+  peerId: string;
+  connectionState: string;
+  iceConnectionState: string;
+  iceGatheringState: string;
+  signalingState: string;
+  localDescription: string | null;
+  remoteDescription: string | null;
+  pendingCandidates: number;
+  relay: boolean | null;
+  bandwidthLimited: boolean | null;
+  availableOutgoingBitrate: number | null;
+  selectedPairState: string | null;
+  localCandidateType: string | null;
+  remoteCandidateType: string | null;
+  localAddress: string | null;
+  remoteAddress: string | null;
+  bytesSent: number | null;
+  bytesReceived: number | null;
+  lastStatsAt: string | null;
+}
+
+export interface RoomDebugInfo {
+  iceServers: IceServerDebugInfo[];
+  iceServersUpdatedAt: string | null;
+  iceTransportPolicy: "all";
+  peers: PeerDebugInfo[];
+  errors: string[];
+  updatedAt: string;
+}
+
+interface PeerDebugStats {
+  relay: boolean;
+  bandwidthLimited: boolean;
+  availableOutgoingBitrate: number | null;
+  selectedPairState: string | null;
+  localCandidateType: string | null;
+  remoteCandidateType: string | null;
+  localAddress: string | null;
+  remoteAddress: string | null;
+  bytesSent: number | null;
+  bytesReceived: number | null;
+  updatedAt: string;
+}
+
+function summarizeIceServers(servers: RTCIceServer[]): IceServerDebugInfo[] {
+  return servers.map((server) => ({
+    urls: Array.isArray(server.urls) ? server.urls : [server.urls],
+    username: server.username,
+    hasCredential: Boolean(server.credential),
+  }));
+}
+
 export interface RoomMediaApi {
   localStream: MediaStream | null;
   localCameraOn: boolean;
@@ -47,6 +206,12 @@ export interface RoomMediaApi {
   remoteStreams: Record<string, MediaStream>;
   peerStates: Record<string, string>;
   remoteMedia: Record<string, RemoteMediaState>;
+  subscribeDebugInfo: (listener: () => void) => () => void;
+  getDebugInfo: () => RoomDebugInfo;
+  subscribeAudioLevel: (
+    userId: string,
+    listener: (level: number) => void,
+  ) => () => void;
   toggleCamera: () => void;
   toggleMic: () => void;
   retryLocalMedia: () => void;
@@ -64,6 +229,8 @@ export interface RoomMediaApi {
 interface UseRoomMediaOptions {
   selfUserId: string | null;
   active: boolean;
+  debugActive?: boolean;
+  audioLevelsEnabled?: boolean;
   qualityPolicy: QualityPolicy | null;
   sendPacket: (payload: Record<string, unknown>, silent?: boolean) => boolean;
 }
@@ -77,6 +244,8 @@ function attachmentKind(data: unknown): string | null {
 export function useRoomMedia({
   selfUserId,
   active,
+  debugActive = false,
+  audioLevelsEnabled = true,
   qualityPolicy,
   sendPacket,
 }: UseRoomMediaOptions): RoomMediaApi {
@@ -92,11 +261,28 @@ export function useRoomMedia({
   const [remoteMedia, setRemoteMedia] = useState<
     Record<string, RemoteMediaState>
   >({});
+  const audioContextRef = useRef<AudioContext | null>(null);
+  const audioMonitorsRef = useRef<Map<string, AudioMonitor>>(new Map());
+  const audioLevelStoreRef = useRef<AudioLevelStore | null>(null);
+  if (!audioLevelStoreRef.current) {
+    audioLevelStoreRef.current = new AudioLevelStore();
+  }
+  const debugStoreRef = useRef<DebugInfoStore | null>(null);
+  if (!debugStoreRef.current) {
+    debugStoreRef.current = new DebugInfoStore(createInitialDebugInfo());
+  }
+  const lastDebugSignatureRef = useRef<string | null>(null);
+  const iceServersDebugRef = useRef<{
+    source: RTCIceServer[] | null;
+    summary: IceServerDebugInfo[];
+  }>({ source: null, summary: summarizeIceServers(FALLBACK_STUN) });
+  const lastDebugErrorRef = useRef<{ key: string; at: number } | null>(null);
 
   const localStreamRef = useRef<MediaStream | null>(null);
   const localCameraOnRef = useRef(false);
   const localMicOnRef = useRef(false);
   const activeRef = useRef(active);
+  const debugActiveRef = useRef(debugActive);
   const selfUserIdRef = useRef(selfUserId);
   const sendPacketRef = useRef(sendPacket);
   const qualityPolicyRef = useRef<QualityPolicy | null>(qualityPolicy);
@@ -113,6 +299,9 @@ export function useRoomMedia({
   const iceServersRef = useRef<RTCIceServer[]>(FALLBACK_STUN);
   const iceServersExpiryRef = useRef(0);
   const iceServersPromiseRef = useRef<Promise<RTCIceServer[]> | null>(null);
+  const iceServersUpdatedRef = useRef<string | null>(null);
+  const peerDebugStatsRef = useRef<Map<string, PeerDebugStats>>(new Map());
+  const debugErrorsRef = useRef<string[]>([]);
 
   const appliedResolutionRef = useRef<VideoResolutionKey | null>(null);
   const adaptiveDownRef = useRef(false);
@@ -121,9 +310,114 @@ export function useRoomMedia({
   const lastRelayRef = useRef<boolean | null>(null);
   const pollStatsRef = useRef<() => void>(() => {});
 
+  const buildDebugSnapshot = useCallback((): Omit<
+    RoomDebugInfo,
+    "updatedAt"
+  > => {
+    const peers: PeerDebugInfo[] = Array.from(peersRef.current.entries())
+      .map(([peerId, entry]) => {
+        const stats = peerDebugStatsRef.current.get(peerId);
+        const pc = entry.pc;
+        return {
+          peerId,
+          connectionState: pc.connectionState,
+          iceConnectionState: pc.iceConnectionState,
+          iceGatheringState: pc.iceGatheringState,
+          signalingState: pc.signalingState,
+          localDescription: pc.localDescription?.type ?? null,
+          remoteDescription: pc.remoteDescription?.type ?? null,
+          pendingCandidates: entry.pendingCandidates.length,
+          relay: stats?.relay ?? null,
+          bandwidthLimited: stats?.bandwidthLimited ?? null,
+          availableOutgoingBitrate: stats?.availableOutgoingBitrate ?? null,
+          selectedPairState: stats?.selectedPairState ?? null,
+          localCandidateType: stats?.localCandidateType ?? null,
+          remoteCandidateType: stats?.remoteCandidateType ?? null,
+          localAddress: stats?.localAddress ?? null,
+          remoteAddress: stats?.remoteAddress ?? null,
+          bytesSent: stats?.bytesSent ?? null,
+          bytesReceived: stats?.bytesReceived ?? null,
+          lastStatsAt: stats?.updatedAt ?? null,
+        } satisfies PeerDebugInfo;
+      })
+      .sort((left, right) => left.peerId.localeCompare(right.peerId));
+
+    if (iceServersDebugRef.current.source !== iceServersRef.current) {
+      iceServersDebugRef.current = {
+        source: iceServersRef.current,
+        summary: summarizeIceServers(iceServersRef.current),
+      };
+    }
+
+    return {
+      iceServers: iceServersDebugRef.current.summary,
+      iceServersUpdatedAt: iceServersUpdatedRef.current,
+      iceTransportPolicy: "all",
+      peers,
+      errors: [...debugErrorsRef.current],
+    };
+  }, []);
+
+  const refreshDebugInfo = useCallback(() => {
+    if (!debugActiveRef.current) return;
+    const snapshot = buildDebugSnapshot();
+    const signature = JSON.stringify(snapshot);
+    if (signature === lastDebugSignatureRef.current) return;
+    lastDebugSignatureRef.current = signature;
+    debugStoreRef.current?.set({
+      ...snapshot,
+      updatedAt: new Date().toISOString(),
+    });
+  }, [buildDebugSnapshot]);
+
+  const subscribeDebugInfo = useCallback((listener: () => void) => {
+    const store = debugStoreRef.current;
+    if (!store) return () => {};
+    return store.subscribe(listener);
+  }, []);
+
+  const getDebugInfo = useCallback((): RoomDebugInfo => {
+    return debugStoreRef.current?.getSnapshot() ?? EMPTY_DEBUG_INFO;
+  }, []);
+
+  const logDebugError = useCallback(
+    (source: string, error: unknown) => {
+      const message =
+        error instanceof Error
+          ? error.message
+          : typeof error === "string"
+            ? error
+            : (() => {
+                try {
+                  return JSON.stringify(error);
+                } catch {
+                  return String(error);
+                }
+              })();
+      const key = `${source}: ${message}`;
+      const now = Date.now();
+      const previous = lastDebugErrorRef.current;
+      if (previous && previous.key === key && now - previous.at < DEBUG_ERROR_DEDUPE_MS) {
+        return;
+      }
+      lastDebugErrorRef.current = { key, at: now };
+      const timestamp = DEBUG_TIME_FORMATTER.format(new Date());
+      debugErrorsRef.current = [
+        `[${timestamp}] ${source}: ${message}`,
+        ...debugErrorsRef.current,
+      ].slice(0, 20);
+      refreshDebugInfo();
+    },
+    [refreshDebugInfo],
+  );
+
   useEffect(() => {
     activeRef.current = active;
   }, [active]);
+  useEffect(() => {
+    debugActiveRef.current = debugActive;
+    if (debugActive) refreshDebugInfo();
+  }, [debugActive, refreshDebugInfo]);
   useEffect(() => {
     selfUserIdRef.current = selfUserId;
   }, [selfUserId]);
@@ -152,14 +446,17 @@ export function useRoomMedia({
     const promise = fetchIceServers()
       .then(({ iceServers, expiresAt }) => {
         iceServersRef.current = iceServers;
+        iceServersUpdatedRef.current = new Date().toISOString();
         iceServersExpiryRef.current = expiresAt ?? Date.now() + 3.5 * 60 * 60 * 1000;
+        refreshDebugInfo();
         return iceServers;
       })
       .catch((error) => {
         console.warn(
-          "Failed to load TURN credentials; falling back to STUN",
+          "Failed to load TURN credentials; falling back to ICE servers",
           error,
         );
+        logDebugError("TURN 凭据获取", error);
         iceServersExpiryRef.current = Date.now() + 60_000;
         return iceServersRef.current;
       })
@@ -168,7 +465,7 @@ export function useRoomMedia({
       });
     iceServersPromiseRef.current = promise;
     return promise;
-  }, []);
+  }, [logDebugError, refreshDebugInfo]);
 
   const notifyMediaState = useCallback(() => {
     const stream = localStreamRef.current;
@@ -183,6 +480,173 @@ export function useRoomMedia({
       true,
     );
   }, []);
+
+  const ensureAudioContext = useCallback((): AudioContext | null => {
+    if (typeof window === "undefined") return null;
+    if (!audioContextRef.current) {
+      const AudioContextCtor =
+        window.AudioContext ??
+        (window as unknown as { webkitAudioContext?: typeof AudioContext })
+          .webkitAudioContext;
+      if (!AudioContextCtor) return null;
+      audioContextRef.current = new AudioContextCtor();
+    }
+    const context = audioContextRef.current;
+    if (context.state === "suspended") {
+      void context.resume().catch(() => {
+        // Resumed on the next user gesture.
+      });
+    }
+    return context;
+  }, []);
+
+  const stopAudioMonitor = useCallback((userId: string) => {
+    const monitor = audioMonitorsRef.current.get(userId);
+    if (!monitor) return;
+    audioMonitorsRef.current.delete(userId);
+    audioLevelStoreRef.current?.set(userId, 0);
+    try {
+      monitor.source.disconnect();
+      monitor.analyser.disconnect();
+      monitor.silentGain.disconnect();
+    } catch {
+      // Ignore nodes that are already disconnected.
+    }
+  }, []);
+
+  const subscribeAudioLevel = useCallback(
+    (userId: string, listener: (level: number) => void) => {
+      const store = audioLevelStoreRef.current;
+      if (!store) {
+        listener(0);
+        return () => {};
+      }
+      return store.subscribe(userId, listener);
+    },
+    [],
+  );
+
+  const syncAudioMonitor = useCallback(
+    (userId: string, stream: MediaStream) => {
+      const existing = audioMonitorsRef.current.get(userId);
+      if (existing?.streamId === stream.id) return;
+      stopAudioMonitor(userId);
+      if (stream.getAudioTracks().length === 0) return;
+      const context = ensureAudioContext();
+      if (!context) return;
+      try {
+        const source = context.createMediaStreamSource(stream);
+        const analyser = context.createAnalyser();
+        analyser.fftSize = 256;
+        const silentGain = context.createGain();
+        silentGain.gain.value = 0;
+        source.connect(analyser);
+        analyser.connect(silentGain);
+        silentGain.connect(context.destination);
+        audioMonitorsRef.current.set(userId, {
+          streamId: stream.id,
+          source,
+          analyser,
+          silentGain,
+          data: new Uint8Array(analyser.fftSize),
+        });
+      } catch (error) {
+        console.warn("Failed to create audio level monitor", error);
+      }
+    },
+    [ensureAudioContext, stopAudioMonitor],
+  );
+
+  useEffect(() => {
+    if (!audioLevelsEnabled) {
+      for (const userId of Array.from(audioMonitorsRef.current.keys())) {
+        stopAudioMonitor(userId);
+      }
+      audioLevelStoreRef.current?.clear();
+      return;
+    }
+
+    const desired = new Map<string, MediaStream>();
+    if (selfUserId && localStream) desired.set(selfUserId, localStream);
+    for (const [userId, stream] of Object.entries(remoteStreams)) {
+      desired.set(userId, stream);
+    }
+    for (const userId of Array.from(audioMonitorsRef.current.keys())) {
+      if (!desired.has(userId)) stopAudioMonitor(userId);
+    }
+    for (const [userId, stream] of desired) {
+      syncAudioMonitor(userId, stream);
+    }
+    if (desired.size === 0) {
+      audioLevelStoreRef.current?.clear();
+      return;
+    }
+
+    const update = () => {
+      const store = audioLevelStoreRef.current;
+      if (!store) return;
+      for (const [userId, monitor] of audioMonitorsRef.current) {
+        try {
+          monitor.analyser.getByteTimeDomainData(monitor.data);
+        } catch {
+          store.set(userId, 0);
+          continue;
+        }
+        let sum = 0;
+        const data = monitor.data;
+        for (let index = 0; index < data.length; index += 1) {
+          const sample = ((data[index] ?? 128) - 128) / 128;
+          sum += sample * sample;
+        }
+        const rms = Math.sqrt(sum / data.length);
+        const level = Math.min(1, rms * 3.5);
+        store.set(userId, level < 0.03 ? 0 : level);
+      }
+    };
+
+    update();
+    const interval = window.setInterval(update, 100);
+    return () => window.clearInterval(interval);
+  }, [
+    audioLevelsEnabled,
+    localStream,
+    remoteStreams,
+    selfUserId,
+    stopAudioMonitor,
+    syncAudioMonitor,
+  ]);
+
+  useEffect(() => {
+    const resume = () => {
+      const context = audioContextRef.current;
+      if (context?.state === "suspended") {
+        void context.resume().catch(() => {
+          // Ignore failed resumes.
+        });
+      }
+    };
+    document.addEventListener("pointerdown", resume);
+    document.addEventListener("keydown", resume);
+    return () => {
+      document.removeEventListener("pointerdown", resume);
+      document.removeEventListener("keydown", resume);
+    };
+  }, []);
+
+  useEffect(() => {
+    return () => {
+      for (const userId of Array.from(audioMonitorsRef.current.keys())) {
+        stopAudioMonitor(userId);
+      }
+      const context = audioContextRef.current;
+      audioContextRef.current = null;
+      if (context) {
+        void context.close().catch(() => {
+          // Ignore close errors.
+        });
+      }
+    };
+  }, [stopAudioMonitor]);
 
   const applyQualityToAll = useCallback(
     async (force = false) => {
@@ -231,25 +695,29 @@ export function useRoomMedia({
     [],
   );
 
-  const flushPendingCandidates = useCallback(async (entry: PeerEntry) => {
-    if (entry.closed) return;
-    const pending = entry.pendingCandidates.splice(0);
-    for (const candidate of pending) {
-      try {
-        await entry.pc.addIceCandidate(candidate);
-      } catch (error) {
-        if (!entry.ignoreOffer) {
-          console.warn("Failed to add queued ICE candidate", error);
+  const flushPendingCandidates = useCallback(
+    async (entry: PeerEntry) => {
+      if (entry.closed) return;
+      const pending = entry.pendingCandidates.splice(0);
+      for (const candidate of pending) {
+        try {
+          await entry.pc.addIceCandidate(candidate);
+        } catch (error) {
+          if (!entry.ignoreOffer) {
+            console.warn("Failed to add queued ICE candidate", error);
+            logDebugError("ICE candidate", error);
+          }
         }
       }
-    }
-  }, []);
+    },
+    [logDebugError],
+  );
 
   const pollStats = useCallback(async () => {
     const self = selfUserIdRef.current;
     if (!self || !activeRef.current) return;
-    const entries = Array.from(peersRef.current.values()).filter(
-      (entry) => !entry.closed && entry.pc.connectionState === "connected",
+    const entries = Array.from(peersRef.current.entries()).filter(
+      ([, entry]) => !entry.closed && entry.pc.connectionState === "connected",
     );
     if (entries.length === 0) return;
 
@@ -258,9 +726,22 @@ export function useRoomMedia({
     let minAvailable: number | null = null;
 
     await Promise.all(
-      entries.map(async (entry) => {
+      entries.map(async ([peerId, entry]) => {
         try {
           const summary = await analyzePeerStats(entry.pc);
+          peerDebugStatsRef.current.set(peerId, {
+            relay: summary.relay,
+            bandwidthLimited: summary.bandwidthLimited,
+            availableOutgoingBitrate: summary.availableOutgoingBitrate,
+            selectedPairState: summary.selectedPairState,
+            localCandidateType: summary.localCandidateType,
+            remoteCandidateType: summary.remoteCandidateType,
+            localAddress: summary.localAddress,
+            remoteAddress: summary.remoteAddress,
+            bytesSent: summary.bytesSent,
+            bytesReceived: summary.bytesReceived,
+            updatedAt: new Date().toISOString(),
+          });
           if (summary.relay) anyRelay = true;
           if (summary.bandwidthLimited) anyBandwidthLimited = true;
           if (summary.availableOutgoingBitrate != null) {
@@ -274,6 +755,7 @@ export function useRoomMedia({
         }
       }),
     );
+    refreshDebugInfo();
 
     if (anyRelay !== lastRelayRef.current) {
       lastRelayRef.current = anyRelay;
@@ -313,7 +795,7 @@ export function useRoomMedia({
         void applyQualityToAll();
       }
     }
-  }, [applyQualityToAll]);
+  }, [applyQualityToAll, refreshDebugInfo]);
 
   useEffect(() => {
     pollStatsRef.current = () => {
@@ -331,17 +813,26 @@ export function useRoomMedia({
       const entry = peersRef.current.get(peerId);
       if (entry) {
         entry.closed = true;
+        if (entry.iceRestartTimer != null) {
+          window.clearTimeout(entry.iceRestartTimer);
+          entry.iceRestartTimer = null;
+        }
         peersRef.current.delete(peerId);
         entry.pc.onicecandidate = null;
         entry.pc.ontrack = null;
         entry.pc.onnegotiationneeded = null;
         entry.pc.onconnectionstatechange = null;
+        entry.pc.oniceconnectionstatechange = null;
+        entry.pc.onicegatheringstatechange = null;
+        entry.pc.onsignalingstatechange = null;
+        entry.pc.onicecandidateerror = null;
         try {
           entry.pc.close();
         } catch {
           // Ignore already-closed connections.
         }
       }
+      peerDebugStatsRef.current.delete(peerId);
 
       setRemoteStreams((previous) => {
         if (!(peerId in previous)) return previous;
@@ -361,8 +852,9 @@ export function useRoomMedia({
         delete next[peerId];
         return next;
       });
+      refreshDebugInfo();
     },
-    [],
+    [refreshDebugInfo],
   );
 
   const startPeer = useCallback(
@@ -397,6 +889,8 @@ export function useRoomMedia({
           pendingCandidates: [],
           remoteStream: new MediaStream(),
           closed: false,
+          iceRestartTimer: null,
+          iceRestartAttempts: 0,
         };
 
         peersRef.current.set(peerId, entry);
@@ -404,6 +898,7 @@ export function useRoomMedia({
           ...previous,
           [peerId]: "connecting",
         }));
+        refreshDebugInfo();
 
         const orphanCandidates = pendingCandidatesRef.current.get(peerId);
         if (orphanCandidates?.length) {
@@ -452,15 +947,63 @@ export function useRoomMedia({
             ...previous,
             [peerId]: state,
           }));
+          refreshDebugInfo();
           if (state === "connected") {
+            entry.iceRestartAttempts = 0;
+            if (entry.iceRestartTimer != null) {
+              window.clearTimeout(entry.iceRestartTimer);
+              entry.iceRestartTimer = null;
+            }
             pollStatsRef.current();
           } else if (state === "failed") {
-            try {
-              pc.restartIce();
-            } catch {
-              // ICE restart is best-effort.
+            logDebugError(`peer ${peerId} connection`, "failed");
+            if (entry.iceRestartTimer == null) {
+              const delay = Math.min(
+                2000 * 2 ** entry.iceRestartAttempts,
+                30_000,
+              );
+              entry.iceRestartAttempts += 1;
+              entry.iceRestartTimer = window.setTimeout(() => {
+                entry.iceRestartTimer = null;
+                if (entry.closed) return;
+                try {
+                  entry.pc.restartIce();
+                } catch {
+                  // ICE restart is best-effort.
+                }
+              }, delay);
             }
           }
+        };
+
+        pc.oniceconnectionstatechange = () => {
+          if (entry.closed) return;
+          refreshDebugInfo();
+          if (pc.iceConnectionState === "failed") {
+            logDebugError(
+              `peer ${peerId} ICE`,
+              "iceConnectionState failed",
+            );
+          }
+        };
+
+        pc.onicegatheringstatechange = () => {
+          if (!entry.closed) refreshDebugInfo();
+        };
+
+        pc.onsignalingstatechange = () => {
+          if (!entry.closed) refreshDebugInfo();
+        };
+
+        pc.onicecandidateerror = (event) => {
+          if (entry.closed) return;
+          const iceError = event as RTCPeerConnectionIceErrorEvent;
+          logDebugError(
+            `peer ${peerId} ICE candidate`,
+            `${iceError.errorCode ?? ""} ${iceError.errorText ?? ""}${
+              iceError.url ? ` (${iceError.url})` : ""
+            }`.trim(),
+          );
         };
 
         pc.onnegotiationneeded = async () => {
@@ -487,6 +1030,7 @@ export function useRoomMedia({
             }
           } catch (error) {
             console.error("Failed to create offer", error);
+            logDebugError(`peer ${peerId} offer`, error);
           } finally {
             entry.makingOffer = false;
           }
@@ -514,7 +1058,13 @@ export function useRoomMedia({
       });
       return promise;
     },
-    [attachLocalTracks, ensureIceServers, getDesiredResolution],
+    [
+      attachLocalTracks,
+      ensureIceServers,
+      getDesiredResolution,
+      logDebugError,
+      refreshDebugInfo,
+    ],
   );
 
   const handleOffer = useCallback(
@@ -565,8 +1115,10 @@ export function useRoomMedia({
         }
       } catch (error) {
         console.error("Failed to handle offer", error);
+        logDebugError(`peer ${from} offer`, error);
       } finally {
         entry.suppressNegotiation = false;
+        refreshDebugInfo();
       }
     },
     [
@@ -574,6 +1126,8 @@ export function useRoomMedia({
       closePeer,
       flushPendingCandidates,
       getDesiredResolution,
+      logDebugError,
+      refreshDebugInfo,
       startPeer,
     ],
   );
@@ -588,9 +1142,12 @@ export function useRoomMedia({
         await flushPendingCandidates(entry);
       } catch (error) {
         console.error("Failed to handle answer", error);
+        logDebugError(`peer ${from} answer`, error);
+      } finally {
+        refreshDebugInfo();
       }
     },
-    [flushPendingCandidates],
+    [flushPendingCandidates, logDebugError, refreshDebugInfo],
   );
 
   const handleCandidate = useCallback(
@@ -608,13 +1165,16 @@ export function useRoomMedia({
         } catch (error) {
           if (!entry.ignoreOffer) {
             console.warn("Failed to add ICE candidate", error);
+            logDebugError(`peer ${from} ICE candidate`, error);
           }
         }
+        refreshDebugInfo();
       } else {
         entry.pendingCandidates.push(candidate);
+        refreshDebugInfo();
       }
     },
-    [],
+    [logDebugError, refreshDebugInfo],
   );
 
   const handleSignal = useCallback(
@@ -770,6 +1330,7 @@ export function useRoomMedia({
       notifyMediaState();
     } catch (error) {
       console.error("Failed to acquire local media", error);
+      logDebugError("本地媒体获取", error);
       setMediaError(
         error instanceof Error
           ? error.message
@@ -782,6 +1343,7 @@ export function useRoomMedia({
     applyQualityToAll,
     attachLocalTracks,
     getDesiredResolution,
+    logDebugError,
     notifyMediaState,
   ]);
 
@@ -826,9 +1388,28 @@ export function useRoomMedia({
       setRemoteStreams({});
       setPeerStates({});
       setRemoteMedia({});
+      audioLevelStoreRef.current?.clear();
       setMediaError(null);
+      peerDebugStatsRef.current.clear();
+      debugErrorsRef.current = [];
+      lastDebugErrorRef.current = null;
+      lastDebugSignatureRef.current = null;
+      debugStoreRef.current?.set({
+        iceServers: iceServersDebugRef.current.summary,
+        iceServersUpdatedAt: iceServersUpdatedRef.current,
+        iceTransportPolicy: "all",
+        peers: [],
+        errors: [],
+        updatedAt: new Date().toISOString(),
+      });
     };
-  }, [active, closePeer, ensureIceServers, requestLocalMedia, selfUserId]);
+  }, [
+    active,
+    closePeer,
+    ensureIceServers,
+    requestLocalMedia,
+    selfUserId,
+  ]);
 
   return {
     localStream,
@@ -839,6 +1420,9 @@ export function useRoomMedia({
     remoteStreams,
     peerStates,
     remoteMedia,
+    subscribeDebugInfo,
+    getDebugInfo,
+    subscribeAudioLevel,
     toggleCamera,
     toggleMic,
     retryLocalMedia,

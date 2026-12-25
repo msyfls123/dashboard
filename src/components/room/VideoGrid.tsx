@@ -8,7 +8,7 @@ import {
   Volume2,
   VolumeX,
 } from "lucide-react";
-import { useEffect, useRef, type ReactNode } from "react";
+import { memo, useEffect, useRef, type ReactNode } from "react";
 
 import { RoomAvatar } from "@/components/room/RoomAvatar";
 
@@ -27,6 +27,10 @@ export interface VideoTileData {
 interface VideoGridProps {
   tiles: VideoTileData[];
   spotlightUserId: string | null;
+  subscribeAudioLevel: (
+    userId: string,
+    listener: (level: number) => void,
+  ) => () => void;
   onSpotlight: (userId: string | null) => void;
   onToggleMute: (userId: string) => void;
   onToggleVideoHidden: (userId: string) => void;
@@ -111,6 +115,7 @@ function VideoTile({
   tile,
   spotlight,
   compact = false,
+  subscribeAudioLevel,
   onSpotlight,
   onToggleMute,
   onToggleVideoHidden,
@@ -118,10 +123,41 @@ function VideoTile({
   tile: VideoTileData;
   spotlight: boolean;
   compact?: boolean;
+  subscribeAudioLevel: (
+    userId: string,
+    listener: (level: number) => void,
+  ) => () => void;
   onSpotlight: () => void;
   onToggleMute: () => void;
   onToggleVideoHidden: () => void;
 }) {
+  const tileRef = useRef<HTMLDivElement | null>(null);
+  const meterRef = useRef<HTMLSpanElement | null>(null);
+  const meterFillRef = useRef<HTMLSpanElement | null>(null);
+
+  useEffect(() => {
+    return subscribeAudioLevel(tile.userId, (level) => {
+      const audible = tile.microphoneOn && level > 0.03;
+      const tileEl = tileRef.current;
+      if (tileEl) {
+        tileEl.classList.toggle(
+          "border-emerald-400",
+          tile.microphoneOn && level > 0.08,
+        );
+      }
+      const meter = meterRef.current;
+      if (meter) {
+        meter.classList.toggle("flex", audible);
+        meter.classList.toggle("hidden", !audible);
+      }
+      const fill = meterFillRef.current;
+      if (fill) {
+        const width = Math.max(6, Math.round(Math.min(1, level) * 100));
+        fill.style.transform = `scaleX(${width / 100})`;
+      }
+    });
+  }, [subscribeAudioLevel, tile.microphoneOn, tile.userId]);
+
   const hasVideoTrack =
     tile.stream?.getVideoTracks().some((track) => track.readyState === "live") ??
     false;
@@ -149,16 +185,15 @@ function VideoTile({
           onSpotlight();
         }
       }}
-      className={`group relative aspect-video w-full cursor-pointer overflow-hidden rounded-xl border bg-neutral-950 text-white shadow-sm outline-none focus-visible:ring-2 focus-visible:ring-ring ${
-        compact ? "w-32 shrink-0 lg:w-full" : ""
-      }`}
+      ref={tileRef}
+      className={`group relative aspect-video w-full cursor-pointer overflow-hidden rounded-xl border bg-neutral-950 text-white shadow-sm outline-none focus-visible:ring-2 focus-visible:ring-ring ${compact ? "w-32 shrink-0 lg:w-full" : ""}`}
     >
       {tile.stream ? (
         <div className={`absolute inset-0 ${showVideo ? "" : "invisible"}`}>
           <VideoSurface
             stream={tile.stream}
             muted={tile.isLocal || tile.muted}
-            mirrored={tile.isLocal}
+            mirrored
           />
         </div>
       ) : null}
@@ -180,21 +215,41 @@ function VideoTile({
       ) : null}
 
       <div className="pointer-events-none absolute inset-x-0 bottom-0 bg-linear-to-t from-black/75 via-black/30 to-transparent px-2.5 pt-8 pb-2">
-        <div className="flex min-w-0 items-center gap-1.5 text-xs">
-          <span className="truncate font-medium">
-            {tile.isLocal ? "我" : tile.email}
-          </span>
-          {tile.isLocal ? (
-            <span className="shrink-0 rounded bg-white/15 px-1.5 py-0.5 text-[10px] text-white/80">
-              本地
+        <div className="flex min-w-0 items-center justify-between gap-2 text-xs">
+          <div className="flex min-w-0 items-center gap-1.5">
+            <span className="truncate font-medium">
+              {tile.isLocal ? "我" : tile.email}
             </span>
-          ) : null}
-          {!tile.microphoneOn ? (
-            <MicOff className="size-3.5 shrink-0 text-red-300" />
-          ) : null}
-          {!tile.cameraOn ? (
-            <VideoOff className="size-3.5 shrink-0 text-white/70" />
-          ) : null}
+            {tile.isLocal ? (
+              <span className="shrink-0 rounded bg-white/15 px-1.5 py-0.5 text-[10px] text-white/80">
+                本地
+              </span>
+            ) : null}
+            {!tile.microphoneOn ? (
+              <MicOff className="size-3.5 shrink-0 text-red-300" />
+            ) : null}
+            {!tile.cameraOn ? (
+              <VideoOff className="size-3.5 shrink-0 text-white/70" />
+            ) : null}
+          </div>
+          <span
+            ref={meterRef}
+            title="说话音量"
+            className="hidden shrink-0 items-center gap-1 rounded-full bg-black/45 px-1.5 py-0.5"
+          >
+            <Volume2 className="size-3" />
+            <span
+              className={`h-1.5 overflow-hidden rounded-full bg-white/25 ${
+                compact ? "w-8" : "w-12"
+              }`}
+            >
+              <span
+                ref={meterFillRef}
+                className="block h-full w-full origin-left rounded-full bg-emerald-400 will-change-transform"
+                style={{ transform: "scaleX(0)" }}
+              />
+            </span>
+          </span>
         </div>
         {!tile.isLocal && tile.muted ? (
           <div className="mt-1 text-[10px] text-amber-200">已静音</div>
@@ -261,9 +316,10 @@ function VideoTile({
   );
 }
 
-export function VideoGrid({
+export const VideoGrid = memo(function VideoGrid({
   tiles,
   spotlightUserId,
+  subscribeAudioLevel,
   onSpotlight,
   onToggleMute,
   onToggleVideoHidden,
@@ -288,6 +344,7 @@ export function VideoGrid({
           <VideoTile
             tile={spotlightTile}
             spotlight
+            subscribeAudioLevel={subscribeAudioLevel}
             onSpotlight={() => onSpotlight(null)}
             onToggleMute={() => onToggleMute(spotlightTile.userId)}
             onToggleVideoHidden={() =>
@@ -302,6 +359,7 @@ export function VideoGrid({
               tile={tile}
               spotlight={false}
               compact
+              subscribeAudioLevel={subscribeAudioLevel}
               onSpotlight={() => onSpotlight(tile.userId)}
               onToggleMute={() => onToggleMute(tile.userId)}
               onToggleVideoHidden={() => onToggleVideoHidden(tile.userId)}
@@ -337,6 +395,7 @@ export function VideoGrid({
             <VideoTile
               tile={tile}
               spotlight={false}
+              subscribeAudioLevel={subscribeAudioLevel}
               onSpotlight={() =>
                 onSpotlight(
                   spotlightUserId === tile.userId ? null : tile.userId,
@@ -350,4 +409,4 @@ export function VideoGrid({
       })}
     </div>
   );
-}
+});

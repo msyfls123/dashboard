@@ -66,13 +66,29 @@ export async function acquireLocalMedia(): Promise<AcquiredLocalMedia> {
   }
 }
 
+export const DEFAULT_ICE_SERVERS: RTCIceServer[] = [
+  // STUN
+  { urls: "stun:stun.l.google.com:19302" },
+  { urls: "stun:stun1.l.google.com:19302" },
+  { urls: "stun:stun.cloudflare.com:3478" },
+  { urls: "stun:global.stun.twilio.com:3478" },
+  // Public open-relay TURN fallback
+  {
+    urls: [
+      "turn:openrelay.metered.ca:80",
+      "turn:openrelay.metered.ca:443",
+      "turns:openrelay.metered.ca:443",
+    ],
+    username: "openrelayproject",
+    credential: "openrelayproject",
+  },
+];
+
 export async function fetchIceServers(): Promise<{
   iceServers: RTCIceServer[];
   expiresAt: number | null;
 }> {
-  const servers: RTCIceServer[] = [
-    { urls: "stun:stun.l.google.com:19302" },
-  ];
+  const servers: RTCIceServer[] = [...DEFAULT_ICE_SERVERS];
   const response = await fetch("/api/turn-credentials", {
     credentials: "same-origin",
     headers: { Accept: "application/json" },
@@ -140,6 +156,13 @@ export interface PeerStatsSummary {
   relay: boolean;
   bandwidthLimited: boolean;
   availableOutgoingBitrate: number | null;
+  selectedPairState: string | null;
+  localCandidateType: string | null;
+  remoteCandidateType: string | null;
+  localAddress: string | null;
+  remoteAddress: string | null;
+  bytesSent: number | null;
+  bytesReceived: number | null;
 }
 
 type StatsRecord = Record<string, unknown>;
@@ -194,12 +217,32 @@ export async function analyzePeerStats(
 
   let relay = false;
   let availableOutgoingBitrate: number | null = null;
+  let selectedPairState: string | null = null;
+  let localCandidateType: string | null = null;
+  let remoteCandidateType: string | null = null;
+  let localAddress: string | null = null;
+  let remoteAddress: string | null = null;
+  let bytesSent: number | null = null;
+  let bytesReceived: number | null = null;
   if (selectedPair) {
+    selectedPairState = getString(selectedPair.state);
     const localCandidateId = getString(selectedPair.localCandidateId);
     const localCandidate = localCandidateId
       ? reports.get(localCandidateId)
       : undefined;
+    const remoteCandidateId = getString(selectedPair.remoteCandidateId);
+    const remoteCandidate = remoteCandidateId
+      ? reports.get(remoteCandidateId)
+      : undefined;
     relay = localCandidate?.candidateType === "relay";
+    localCandidateType = getString(localCandidate?.candidateType);
+    remoteCandidateType = getString(remoteCandidate?.candidateType);
+    localAddress =
+      getString(localCandidate?.address) ?? getString(localCandidate?.ip);
+    remoteAddress =
+      getString(remoteCandidate?.address) ?? getString(remoteCandidate?.ip);
+    bytesSent = getNumber(selectedPair.bytesSent);
+    bytesReceived = getNumber(selectedPair.bytesReceived);
     availableOutgoingBitrate = getNumber(
       selectedPair.availableOutgoingBitrate,
     );
@@ -222,5 +265,16 @@ export async function analyzePeerStats(
     bandwidthLimited = true;
   }
 
-  return { relay, bandwidthLimited, availableOutgoingBitrate };
+  return {
+    relay,
+    bandwidthLimited,
+    availableOutgoingBitrate,
+    selectedPairState,
+    localCandidateType,
+    remoteCandidateType,
+    localAddress,
+    remoteAddress,
+    bytesSent,
+    bytesReceived,
+  };
 }
