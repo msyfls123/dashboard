@@ -76,3 +76,46 @@ jobs:
           CLOUDFLARE_API_TOKEN: ${{ secrets.CLOUDFLARE_API_TOKEN }}
           CLOUDFLARE_ACCOUNT_ID: ${{ secrets.CLOUDFLARE_ACCOUNT_ID || '5cecff15026e2563fb5be47dece0997f' }}
         run: npx wrangler deploy -c dist/server/wrangler.json
+
+  sync-protocol:
+    needs: verify
+    if: github.event_name != 'pull_request' && github.ref == 'refs/heads/main'
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+
+      - name: Sync docs/room/protocol to protocol repository
+        env:
+          PROTOCOL_SYNC_TOKEN: ${{ secrets.PROTOCOL_SYNC_TOKEN }}
+          PROTOCOL_REPO: ${{ vars.PROTOCOL_REPO || format('{0}/protocol', github.repository_owner) }}
+        run: |
+          set -euo pipefail
+
+          if [ -z "$PROTOCOL_SYNC_TOKEN" ]; then
+            echo "::error::Missing PROTOCOL_SYNC_TOKEN repository secret (requires Contents: read/write on ${PROTOCOL_REPO})"
+            exit 1
+          fi
+
+          repo_dir="$RUNNER_TEMP/protocol-repo"
+          rm -rf "$repo_dir"
+          git clone "https://x-access-token:${PROTOCOL_SYNC_TOKEN}@github.com/${PROTOCOL_REPO}.git" "$repo_dir"
+
+          cd "$repo_dir"
+          if ! git rev-parse --verify HEAD >/dev/null 2>&1; then
+            git checkout -b main
+          fi
+
+          git config user.name "github-actions[bot]"
+          git config user.email "41898282+github-actions[bot]@users.noreply.github.com"
+
+          mkdir -p room
+          rsync -a --delete --exclude '.git' "$GITHUB_WORKSPACE/docs/room/protocol/" room/
+
+          if [ -z "$(git status --porcelain -- room)" ]; then
+            echo "room/ is already up to date with dashboard@${GITHUB_SHA}."
+            exit 0
+          fi
+
+          git add -A room
+          git commit -m "sync: update room protocol from dashboard@${GITHUB_SHA}"
+          git push -u origin HEAD

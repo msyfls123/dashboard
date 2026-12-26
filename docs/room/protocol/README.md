@@ -55,3 +55,23 @@ Dashboard 在 CI 中通过两层校验约束实现与 schema 一致：
 
 - `v1` 对应 `docs/room/signaling-protocol.md` 当前实现。
 - 协议目前没有显式版本字段；可在后续兼容扩展时向 `room-state` 增加可选 `protocolVersion` 字段（默认 `1`）。
+
+## 发布到独立 protocol 仓库
+
+Dashboard 中的 `docs/room/protocol` 是唯一维护源，目录结构保持不变。CI 在 main 分支 `verify` 通过后会执行 `sync-protocol` 任务：
+
+- 将 `docs/room/protocol/**` 同步到独立仓库的 `room/` 目录（使用 `rsync --delete`，删除的文件也会同步删除）；
+- 若 `room/` 无差异则跳过；有差异则自动提交并推送，提交信息包含 dashboard 的 commit SHA；
+- 目标仓库默认是 `<repository_owner>/protocol`，可通过仓库 Variable `PROTOCOL_REPO` 覆盖；
+- 需要在本仓库配置 Secret `PROTOCOL_SYNC_TOKEN`，该 token 需对目标仓库拥有 `Contents: Read and write` 权限（fine-grained PAT 或 GitHub App installation token）。
+
+同步后的协议仓库结构：
+
+```text
+protocol/
+└── room/
+    ├── README.md
+    └── v1/
+        ├── room-protocol.schema.json
+        └── fixtures/*.json
+```
