@@ -8,7 +8,7 @@ const ZONE_ID = "5414916e0e1e9f0b97473a545378fe87";
 const WORKER_NAME = "dashboard";
 const STAGING_HOST = "dashboard-staging.ebichu.cc";
 const RULE_ID = "bd244be0b54d4429813817247e93dcce";
-const RULESET_PHASE = "http_request_header_transform";
+const RULESET_PHASE = "http_request_late_transform";
 const VERSION_OVERRIDE_HEADER = "Cloudflare-Workers-Version-Overrides";
 const API_BASE = "https://api.cloudflare.com/client/v4";
 const VERSION_ID_RE =
@@ -236,7 +236,15 @@ function buildUpdatedRule(rule, versionId) {
 		action_parameters: actionParameters,
 		expression: rule.expression,
 	};
-	for (const key of ["description", "enabled", "ref", "logging"]) {
+	for (const key of [
+		"id",
+		"version",
+		"last_updated",
+		"description",
+		"enabled",
+		"ref",
+		"logging",
+	]) {
 		if (rule[key] !== undefined) updatedRule[key] = rule[key];
 	}
 
@@ -419,7 +427,7 @@ async function main() {
 	// 5. Update the Transform Rule to point staging at the target version.
 	await api(
 		rulesetToken,
-		"PUT",
+		"PATCH",
 		`${zonePath}/rulesets/${ruleset.id}/rules/${RULE_ID}`,
 		updated.rule,
 	);
