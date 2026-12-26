@@ -547,6 +547,13 @@ export function useRoomMedia({
           pendingCandidatesRef.current.delete(peerId);
         }
 
+        roomDebugStore.ensurePeer(peerId, {
+          connectionState: pc.connectionState,
+          iceConnectionState: pc.iceConnectionState,
+          iceGatheringState: pc.iceGatheringState,
+          signalingState: pc.signalingState,
+          pendingCandidates: entry.pendingCandidates.length,
+        });
         syncDebugPeer(peerId, entry);
 
         pc.onicecandidate = (event) => {

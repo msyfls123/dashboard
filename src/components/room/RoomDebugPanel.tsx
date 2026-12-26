@@ -1,16 +1,9 @@
 import { Check, Copy } from "lucide-react";
 import { memo, useState, useSyncExternalStore } from "react";
 
-import {
-  Accordion,
-  AccordionContent,
-  AccordionItem,
-  AccordionTrigger,
-} from "@/components/ui/accordion";
 import { Button } from "@/components/ui/button";
 import {
   roomDebugStore,
-  type IceServerDebugInfo,
   type PeerDebugInfo,
   type PeerDebugTone,
 } from "@/lib/room/debug-store";
@@ -197,52 +190,6 @@ function TransferRow({ label, value }: { label: string; value: string }) {
   );
 }
 
-const IceServersAccordion = memo(function IceServersAccordion({
-  servers,
-}: {
-  servers: IceServerDebugInfo[];
-}) {
-  if (servers.length === 0) {
-    return <p className="mt-3 text-xs text-muted-foreground">暂无 ICE Servers</p>;
-  }
-  return (
-    <Accordion className="mt-3 rounded-lg border bg-background px-3">
-      <AccordionItem value="ice-servers" className="border-b-0">
-        <AccordionTrigger className="py-2.5 text-xs hover:no-underline">
-          <span className="flex flex-wrap items-center gap-2">
-            <span>ICE Servers 配置</span>
-            <span className="font-normal text-muted-foreground">
-              （{servers.length}）
-            </span>
-          </span>
-        </AccordionTrigger>
-        <AccordionContent className="pt-0 pb-3">
-          <ul className="space-y-2">
-            {servers.map((server, index) => (
-              <li
-                key={`${server.urls.join(",")}-${index}`}
-                className="rounded-md border bg-muted/30 px-3 py-2 text-xs"
-              >
-                <div className="font-mono break-all">
-                  {server.urls.map((url, urlIndex) => (
-                    <div key={`${url}-${urlIndex}`}>{url}</div>
-                  ))}
-                </div>
-                <div className="mt-1 flex flex-wrap items-center gap-3 text-muted-foreground">
-                  <span>username: {server.username ?? "—"}</span>
-                  <span>
-                    credential: {server.hasCredential ? "已配置" : "无"}
-                  </span>
-                </div>
-              </li>
-            ))}
-          </ul>
-        </AccordionContent>
-      </AccordionItem>
-    </Accordion>
-  );
-});
-
 const PeerDebugCard = memo(function PeerDebugCard({
   peer,
   email,
@@ -424,25 +371,6 @@ export const RoomDebugPanel = memo(function RoomDebugPanel({
           {copied ? <Check /> : <Copy />}
           {copied ? "已复制" : "复制调试信息"}
         </Button>
-      </div>
-
-      <div className="rounded-lg border bg-muted/20 p-4">
-        <h3 className="text-sm font-semibold">连接概况</h3>
-        <div className="mt-3 grid gap-3 sm:grid-cols-2 lg:grid-cols-3">
-          <Metric label="WebSocket 状态" value={socketStatus} />
-          <Metric label="PeerConnection 数量" value={String(debugInfo.peers.length)} />
-          <Metric
-            label="ICE Transport Policy"
-            value="all"
-          />
-          <Metric label="本地媒体错误" value={mediaError ?? "无"} />
-          <Metric label="最近错误提示" value={generalError ?? "无"} />
-          <Metric
-            label="ICE Servers 更新时间"
-            value={formatClock(debugInfo.iceServersUpdatedAt)}
-          />
-        </div>
-        <IceServersAccordion servers={debugInfo.iceServers} />
       </div>
 
       <div>
