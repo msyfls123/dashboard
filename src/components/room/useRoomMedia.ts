@@ -5,6 +5,7 @@ import {
   analyzePeerStats,
   applyLocalVideoConstraints,
   applyVideoSenderBitrate,
+  DEFAULT_ICE_SERVERS,
   fetchIceServers,
   type VideoResolutionKey,
 } from "@/lib/room/media";
@@ -13,9 +14,7 @@ import type { QualityPolicy } from "@/lib/room/types";
 const STATS_POLL_INTERVAL_MS = 3000;
 const ADAPTIVE_DOWN_BANDWIDTH = 900_000;
 const ADAPTIVE_UP_BANDWIDTH = 1_200_000;
-const FALLBACK_STUN: RTCIceServer[] = [
-  { urls: "stun:stun.l.google.com:19302" },
-];
+const FALLBACK_STUN: RTCIceServer[] = DEFAULT_ICE_SERVERS;
 
 interface PeerEntry {
   pc: RTCPeerConnection;

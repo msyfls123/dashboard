@@ -66,13 +66,29 @@ export async function acquireLocalMedia(): Promise<AcquiredLocalMedia> {
   }
 }
 
+export const DEFAULT_ICE_SERVERS: RTCIceServer[] = [
+  // STUN
+  { urls: "stun:stun.l.google.com:19302" },
+  { urls: "stun:stun1.l.google.com:19302" },
+  { urls: "stun:stun.cloudflare.com:3478" },
+  { urls: "stun:global.stun.twilio.com:3478" },
+  // Public open-relay TURN fallback
+  {
+    urls: [
+      "turn:openrelay.metered.ca:80",
+      "turn:openrelay.metered.ca:443",
+      "turns:openrelay.metered.ca:443",
+    ],
+    username: "openrelayproject",
+    credential: "openrelayproject",
+  },
+];
+
 export async function fetchIceServers(): Promise<{
   iceServers: RTCIceServer[];
   expiresAt: number | null;
 }> {
-  const servers: RTCIceServer[] = [
-    { urls: "stun:stun.l.google.com:19302" },
-  ];
+  const servers: RTCIceServer[] = [...DEFAULT_ICE_SERVERS];
   const response = await fetch("/api/turn-credentials", {
     credentials: "same-origin",
     headers: { Accept: "application/json" },

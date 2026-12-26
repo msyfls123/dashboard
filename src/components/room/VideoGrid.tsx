@@ -158,7 +158,7 @@ function VideoTile({
           <VideoSurface
             stream={tile.stream}
             muted={tile.isLocal || tile.muted}
-            mirrored={tile.isLocal}
+            mirrored
           />
         </div>
       ) : null}
