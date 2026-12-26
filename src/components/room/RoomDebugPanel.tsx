@@ -171,8 +171,8 @@ function Metric({
       <div
         className={
           large
-            ? "mt-1 text-lg font-semibold text-foreground"
-            : "mt-1 text-sm font-semibold text-foreground"
+            ? "mt-0.5 text-base font-semibold text-foreground"
+            : "mt-0.5 text-sm font-semibold text-foreground"
         }
       >
         {value}
@@ -183,7 +183,7 @@ function Metric({
 
 function TransferRow({ label, value }: { label: string; value: string }) {
   return (
-    <div className="flex items-center justify-between gap-4 py-0.5 text-sm">
+    <div className="flex items-center justify-between gap-4 py-0 text-sm">
       <span className="text-muted-foreground">{label}</span>
       <span className="font-mono font-semibold text-foreground">{value}</span>
     </div>
@@ -200,41 +200,41 @@ const PeerDebugCard = memo(function PeerDebugCard({
   const badge = connectionBadge(peer);
   const pair = peer.selectedPair;
   return (
-    <article className="rounded-xl border bg-background p-4 shadow-xs sm:p-5">
-      <div className="flex flex-wrap items-start justify-between gap-3">
+    <article className="rounded-lg border bg-background p-3 shadow-xs sm:p-4">
+      <div className="flex flex-wrap items-start justify-between gap-2">
         <div className="min-w-0">
-          <h3 className="truncate text-base font-semibold">
+          <h3 className="truncate text-sm font-semibold">
             Peer: {email ?? peer.peerId}
           </h3>
           {email ? (
-            <div className="mt-0.5 font-mono text-xs text-muted-foreground">
+            <div className="mt-0.5 font-mono text-[11px] text-muted-foreground">
               {peer.peerId}
             </div>
           ) : null}
         </div>
         <span
-          className={`shrink-0 rounded-full border px-2.5 py-0.5 text-xs font-medium ${badge.className}`}
+          className={`shrink-0 rounded-full border px-2 py-0.5 text-[11px] font-medium ${badge.className}`}
         >
           {badge.label}
         </span>
       </div>
 
-      <div className="mt-4 grid grid-cols-2 gap-x-6 gap-y-4">
+      <div className="mt-3 grid grid-cols-2 gap-x-4 gap-y-2">
         <Metric label="ICE State" value={formatIceState(peer.iceConnectionState)} />
         <Metric label="Connection Type" value={connectionTypeLabel(peer)} />
         <Metric label="RTT" value={formatRtt(peer.rttMs)} large />
         <Metric label="Video FPS" value={formatFps(peer.videoFps)} large />
       </div>
 
-      <div className="my-4 h-px bg-border" />
+      <div className="my-3 h-px bg-border" />
 
       <div>
         <h4 className="text-sm font-semibold">ICE Candidate Pair</h4>
-        <div className="mt-3 grid grid-cols-2 gap-4 text-xs font-semibold text-muted-foreground">
+        <div className="mt-2 grid grid-cols-2 gap-3 text-xs font-semibold text-muted-foreground">
           <div>Local</div>
           <div>Remote</div>
         </div>
-        <div className="mt-2 grid grid-cols-2 gap-4 border-t pt-2 text-sm">
+        <div className="mt-1.5 grid grid-cols-2 gap-3 border-t pt-1.5 text-sm">
           <div>
             {formatCandidateType(
               pair?.localCandidateType ?? null,
@@ -248,7 +248,7 @@ const PeerDebugCard = memo(function PeerDebugCard({
             )}
           </div>
         </div>
-        <div className="mt-2 grid grid-cols-2 gap-4 border-t pt-2 font-mono text-xs">
+        <div className="mt-1.5 grid grid-cols-2 gap-3 border-t pt-1.5 font-mono text-xs">
           <div className="break-all">{formatCandidateAddress(peer, "local")}</div>
           <div className="break-all">
             {formatCandidateAddress(peer, "remote")}
@@ -256,11 +256,11 @@ const PeerDebugCard = memo(function PeerDebugCard({
         </div>
       </div>
 
-      <div className="my-4 h-px bg-border" />
+      <div className="my-3 h-px bg-border" />
 
       <div>
         <h4 className="text-sm font-semibold">实时传输</h4>
-        <div className="mt-2 space-y-1">
+        <div className="mt-1.5 space-y-0.5">
           <TransferRow label="发送带宽" value={formatBitrate(peer.sendBitrate)} />
           <TransferRow
             label="接收带宽"
@@ -273,23 +273,23 @@ const PeerDebugCard = memo(function PeerDebugCard({
         </div>
       </div>
 
-      <div className="my-4 h-px bg-border" />
+      <div className="my-3 h-px bg-border" />
 
       <div>
         <h4 className="text-sm font-semibold">连接事件</h4>
         {peer.events.length === 0 ? (
-          <p className="mt-2 text-xs text-muted-foreground">暂无连接事件</p>
+          <p className="mt-1.5 text-xs text-muted-foreground">暂无连接事件</p>
         ) : (
-          <ol className="mt-3 space-y-2">
+          <ol className="mt-2 max-h-48 space-y-1.5 overflow-y-auto pr-1">
             {peer.events.map((event, index) => {
               const isLast = index === peer.events.length - 1;
               return (
-                <li key={event.id} className="relative flex gap-3 pl-5">
+                <li key={event.id} className="relative flex gap-2 pl-4">
                   <span
                     className={`absolute top-1.5 left-0.75 size-2.5 rounded-full border-2 bg-background ${TONE_DOT_CLASS[event.tone]}`}
                   />
                   {!isLast ? (
-                    <span className="absolute top-4 -bottom-2 left-1.75 w-px bg-border" />
+                    <span className="absolute top-4 -bottom-1.5 left-1.75 w-px bg-border" />
                   ) : null}
                   <div className="min-w-0">
                     <div className="text-xs text-muted-foreground">
@@ -308,7 +308,7 @@ const PeerDebugCard = memo(function PeerDebugCard({
         )}
       </div>
 
-      <p className="mt-4 text-xs text-muted-foreground">
+      <p className="mt-3 text-xs text-muted-foreground">
         以上为实时连接数据，每 5 秒在浏览器空闲时更新
         {peer.bandwidthLimited ? " · 当前带宽受限" : ""}。
       </p>
