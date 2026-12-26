@@ -18,6 +18,7 @@ import {
 
 import { RoomAvatar } from "@/components/room/RoomAvatar";
 import { VideoSurface, type VideoTileData } from "@/components/room/VideoGrid";
+import { VolumeMeter } from "@/components/room/VolumeMeter";
 import {
   Drawer,
   DrawerContent,
@@ -112,6 +113,11 @@ function OverlayMainVideo({
               本地
             </span>
           ) : null}
+          <VolumeMeter
+            stream={tile.stream}
+            enabled={tile.microphoneOn}
+            className="ml-auto"
+          />
         </div>
       </div>
 
@@ -162,6 +168,12 @@ function OverlaySideTile({
       <span className="absolute inset-x-0 bottom-0 truncate bg-linear-to-t from-black/85 to-transparent px-1.5 pt-4 pb-1 text-[10px] font-medium text-white">
         {tile.isLocal ? "我" : tile.email}
       </span>
+      <VolumeMeter
+        stream={tile.stream}
+        enabled={tile.microphoneOn}
+        compact
+        className="absolute top-1 right-1 rounded bg-black/40 px-1 py-0.5"
+      />
     </button>
   );
 }

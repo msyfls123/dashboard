@@ -11,6 +11,7 @@ import {
 import { useEffect, useRef, type ReactNode } from "react";
 
 import { RoomAvatar } from "@/components/room/RoomAvatar";
+import { VolumeMeter } from "@/components/room/VolumeMeter";
 import {
   videoAspectRatioCss,
   type VideoAspectRatioKey,
@@ -204,6 +205,12 @@ function VideoTile({
           {!tile.cameraOn ? (
             <VideoOff className="size-3.5 shrink-0 text-white/70" />
           ) : null}
+          <VolumeMeter
+            stream={tile.stream}
+            enabled={tile.microphoneOn}
+            compact={compact}
+            className="ml-auto"
+          />
         </div>
         {!tile.isLocal && tile.muted ? (
           <div className="mt-1 text-[10px] text-amber-200">已静音</div>
