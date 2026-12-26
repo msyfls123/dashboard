@@ -6,7 +6,9 @@ import {
   applyLocalVideoConstraints,
   applyVideoSenderBitrate,
   DEFAULT_ICE_SERVERS,
+  detectVideoCaptureAspectRatio,
   fetchIceServers,
+  type VideoAspectRatioKey,
   type VideoResolutionKey,
 } from "@/lib/room/media";
 import {
@@ -128,6 +130,7 @@ export function useRoomMedia({
   const iceServersPromiseRef = useRef<Promise<RTCIceServer[]> | null>(null);
 
   const appliedResolutionRef = useRef<VideoResolutionKey | null>(null);
+  const captureAspectRef = useRef<VideoAspectRatioKey>("4:3");
   const adaptiveDownRef = useRef(false);
   const badStatsCountRef = useRef(0);
   const goodStatsCountRef = useRef(0);
@@ -231,7 +234,11 @@ export function useRoomMedia({
 
       const stream = localStreamRef.current;
       if (stream) {
-        await applyLocalVideoConstraints(stream, resolution);
+        await applyLocalVideoConstraints(
+          stream,
+          resolution,
+          captureAspectRef.current,
+        );
       }
       await Promise.all(
         Array.from(peersRef.current.values())
@@ -934,7 +941,7 @@ export function useRoomMedia({
     setMediaError(null);
 
     try {
-      const result = await acquireLocalMedia();
+      const result = await acquireLocalMedia(captureAspectRef.current);
       if (!activeRef.current) {
         result.stream?.getTracks().forEach((track) => track.stop());
         return;
@@ -1002,8 +1009,18 @@ export function useRoomMedia({
 
     roomDebugStore.reset(iceServersRef.current);
     peerRateSamplesRef.current.clear();
+    captureAspectRef.current = detectVideoCaptureAspectRatio();
     void ensureIceServers();
     void requestLocalMedia();
+
+    const handleAspectChange = () => {
+      const next = detectVideoCaptureAspectRatio();
+      if (next === captureAspectRef.current) return;
+      captureAspectRef.current = next;
+      void applyQualityToAll(true);
+    };
+    window.addEventListener("resize", handleAspectChange);
+    window.addEventListener("orientationchange", handleAspectChange);
 
     const idleWindow = window as unknown as {
       requestIdleCallback?: (
@@ -1054,6 +1071,8 @@ export function useRoomMedia({
 
     return () => {
       cancelled = true;
+      window.removeEventListener("resize", handleAspectChange);
+      window.removeEventListener("orientationchange", handleAspectChange);
       if (timerId != null) window.clearTimeout(timerId);
       if (idleId != null) idleWindow.cancelIdleCallback?.(idleId);
       for (const track of localStreamRef.current?.getTracks() ?? []) {
@@ -1085,7 +1104,14 @@ export function useRoomMedia({
       setRemoteMedia({});
       setMediaError(null);
     };
-  }, [active, closePeer, ensureIceServers, requestLocalMedia, selfUserId]);
+  }, [
+    active,
+    applyQualityToAll,
+    closePeer,
+    ensureIceServers,
+    requestLocalMedia,
+    selfUserId,
+  ]);
 
   return {
     localStream,

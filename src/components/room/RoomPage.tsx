@@ -28,10 +28,13 @@ import type { NavLink } from "@/components/AppSidebar";
 import { DashboardShell } from "@/components/DashboardShell";
 import { RoomAvatar } from "@/components/room/RoomAvatar";
 import { RoomDebugPanel } from "@/components/room/RoomDebugPanel";
+import { MobileRoomOverlay } from "@/components/room/MobileRoomOverlay";
 import { VideoGrid, type VideoTileData } from "@/components/room/VideoGrid";
 import { useRoomMedia } from "@/components/room/useRoomMedia";
+import { useVideoLayout } from "@/components/room/useVideoLayout";
 import { Button, buttonVariants } from "@/components/ui/button";
 import { Input } from "@/components/ui/input";
+import { videoAspectRatioCss } from "@/lib/room/media";
 import {
   ROOM_LIMITS,
   type ChatMessage,
@@ -176,6 +179,7 @@ export function RoomPage({
   const [spotlightUserId, setSpotlightUserId] = useState<string | null>(null);
   const [mutedPeers, setMutedPeers] = useState<Set<string>>(() => new Set());
   const [hiddenPeers, setHiddenPeers] = useState<Set<string>>(() => new Set());
+  const { aspectRatio, isMobile } = useVideoLayout();
 
   const autoJoinStarted = useRef(false);
   const socketRef = useRef<WebSocket | null>(null);
@@ -666,20 +670,34 @@ export function RoomPage({
     [newPassword, room],
   );
 
+  const sendChatText = useCallback(
+    (raw: string) => {
+      const text = raw.trim();
+      if (!text) return false;
+      if (text.length > 2000) {
+        setError("聊天内容不能超过 2000 个字符");
+        return false;
+      }
+      return sendPacket({ type: "chat", text });
+    },
+    [sendPacket],
+  );
+
   const handleSendChat = useCallback(
     (event: FormEvent<HTMLFormElement>) => {
       event.preventDefault();
-      const text = chatText.trim();
-      if (!text) return;
-      if (text.length > 2000) {
-        setError("聊天内容不能超过 2000 个字符");
-        return;
-      }
-      if (!sendPacket({ type: "chat", text })) return;
-      setChatText("");
+      if (sendChatText(chatText)) setChatText("");
     },
-    [chatText, sendPacket],
+    [chatText, sendChatText],
   );
+
+  const handleCloseSpotlight = useCallback(() => {
+    setSpotlightUserId(null);
+  }, []);
+
+  const handleSelectSpotlight = useCallback((userId: string) => {
+    setSpotlightUserId(userId);
+  }, []);
 
   const handleLeave = useCallback(() => {
     if (!window.confirm("确定要离开房间吗？")) return;
@@ -1036,13 +1054,23 @@ export function RoomPage({
                   <p className="text-xs text-amber-700">{media.mediaError}</p>
                 ) : null}
 
-                <VideoGrid
-                  tiles={videoTiles}
-                  spotlightUserId={spotlightUserId}
-                  onSpotlight={setSpotlightUserId}
-                  onToggleMute={toggleMutedPeer}
-                  onToggleVideoHidden={toggleHiddenPeer}
-                />
+                {isMobile && spotlightUserId ? (
+                  <div
+                    className="flex w-full items-center justify-center rounded-xl border border-dashed bg-muted/20 text-sm text-muted-foreground"
+                    style={{ aspectRatio: videoAspectRatioCss(aspectRatio) }}
+                  >
+                    放大查看中...
+                  </div>
+                ) : (
+                  <VideoGrid
+                    tiles={videoTiles}
+                    aspectRatio={aspectRatio}
+                    spotlightUserId={isMobile ? null : spotlightUserId}
+                    onSpotlight={setSpotlightUserId}
+                    onToggleMute={toggleMutedPeer}
+                    onToggleVideoHidden={toggleHiddenPeer}
+                  />
+                )}
               </div>
 
               <div className="flex flex-col rounded-xl border bg-background p-4 shadow-sm xl:sticky xl:top-4">
@@ -1382,6 +1410,20 @@ export function RoomPage({
                 )}
               </div>
             </div>
+
+            {isMobile && spotlightUserId ? (
+              <MobileRoomOverlay
+                tiles={videoTiles}
+                spotlightUserId={spotlightUserId}
+                aspectRatio={aspectRatio}
+                onClose={handleCloseSpotlight}
+                onSpotlight={handleSelectSpotlight}
+                messages={messages}
+                selfUserId={membership.userId}
+                chatConnected={socketStatus === "connected"}
+                onSendChat={sendChatText}
+              />
+            ) : null}
           </>
         )}
       </section>

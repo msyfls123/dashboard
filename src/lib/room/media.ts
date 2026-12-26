@@ -1,23 +1,83 @@
 export type VideoResolutionKey = "720p" | "480p";
+export type VideoAspectRatioKey = "4:3" | "16:9" | "9:16";
+
+export const VIDEO_ASPECT_RATIOS: Record<VideoAspectRatioKey, number> = {
+  "4:3": 4 / 3,
+  "16:9": 16 / 9,
+  "9:16": 9 / 16,
+};
 
 export const VIDEO_QUALITY_PRESETS: Record<
   VideoResolutionKey,
-  { width: number; height: number; maxBitrate: number }
+  { maxShortEdge: number; maxBitrate: number }
 > = {
-  "720p": { width: 1280, height: 720, maxBitrate: 1_500_000 },
-  "480p": { width: 854, height: 480, maxBitrate: 800_000 },
+  "720p": { maxShortEdge: 720, maxBitrate: 1_500_000 },
+  "480p": { maxShortEdge: 480, maxBitrate: 800_000 },
 };
+
+function toEven(value: number): number {
+  return Math.max(2, Math.round(value / 2) * 2);
+}
+
+export function getVideoCaptureDimensions(
+  resolution: VideoResolutionKey,
+  aspectRatio: VideoAspectRatioKey,
+): { width: number; height: number } {
+  const shortEdge = VIDEO_QUALITY_PRESETS[resolution].maxShortEdge;
+  const ratio = VIDEO_ASPECT_RATIOS[aspectRatio];
+  if (ratio < 1) {
+    return {
+      width: shortEdge,
+      height: toEven(shortEdge / ratio),
+    };
+  }
+  return {
+    width: toEven(shortEdge * ratio),
+    height: shortEdge,
+  };
+}
+
+export function videoAspectRatioCss(aspectRatio: VideoAspectRatioKey): string {
+  return aspectRatio.replace(":", " / ");
+}
+
+function isMobileDevice(): boolean {
+  if (typeof window === "undefined") return false;
+  const coarsePointer = window.matchMedia?.("(pointer: coarse)").matches ?? false;
+  const mobileAgent =
+    /Android|iPhone|iPad|iPod|Mobile/i.test(navigator.userAgent ?? "");
+  return coarsePointer || mobileAgent;
+}
+
+export function detectVideoCaptureAspectRatio(): VideoAspectRatioKey {
+  if (!isMobileDevice() || typeof window === "undefined") return "4:3";
+  return window.innerHeight >= window.innerWidth ? "9:16" : "16:9";
+}
+
+export function detectDisplayAspectRatio(): VideoAspectRatioKey {
+  return "4:3";
+}
+
+export function isMobileRoomDevice(): boolean {
+  return isMobileDevice();
+}
 
 export interface AcquiredLocalMedia {
   stream: MediaStream | null;
   error: string | null;
 }
 
-const DEFAULT_VIDEO_CONSTRAINTS: MediaTrackConstraints = {
-  width: { ideal: VIDEO_QUALITY_PRESETS["720p"].width },
-  height: { ideal: VIDEO_QUALITY_PRESETS["720p"].height },
-  frameRate: { ideal: 24, max: 30 },
-};
+function buildVideoConstraints(
+  aspectRatio: VideoAspectRatioKey,
+): MediaTrackConstraints {
+  const { width, height } = getVideoCaptureDimensions("720p", aspectRatio);
+  return {
+    width: { ideal: width },
+    height: { ideal: height },
+    aspectRatio: { ideal: VIDEO_ASPECT_RATIOS[aspectRatio] },
+    frameRate: { ideal: 24, max: 30 },
+  };
+}
 
 const DEFAULT_AUDIO_CONSTRAINTS: MediaTrackConstraints = {
   echoCancellation: true,
@@ -25,7 +85,9 @@ const DEFAULT_AUDIO_CONSTRAINTS: MediaTrackConstraints = {
   autoGainControl: true,
 };
 
-export async function acquireLocalMedia(): Promise<AcquiredLocalMedia> {
+export async function acquireLocalMedia(
+  aspectRatio: VideoAspectRatioKey = "4:3",
+): Promise<AcquiredLocalMedia> {
   if (!navigator.mediaDevices?.getUserMedia) {
     return {
       stream: null,
@@ -35,7 +97,7 @@ export async function acquireLocalMedia(): Promise<AcquiredLocalMedia> {
 
   try {
     const stream = await navigator.mediaDevices.getUserMedia({
-      video: DEFAULT_VIDEO_CONSTRAINTS,
+      video: buildVideoConstraints(aspectRatio),
       audio: DEFAULT_AUDIO_CONSTRAINTS,
     });
     return { stream, error: null };
@@ -113,15 +175,17 @@ export async function fetchIceServers(): Promise<{
 export async function applyLocalVideoConstraints(
   stream: MediaStream,
   resolution: VideoResolutionKey,
+  aspectRatio: VideoAspectRatioKey = "4:3",
   frameRate = 24,
 ): Promise<void> {
-  const preset = VIDEO_QUALITY_PRESETS[resolution];
+  const { width, height } = getVideoCaptureDimensions(resolution, aspectRatio);
   for (const track of stream.getVideoTracks()) {
     if (track.readyState !== "live") continue;
     try {
       await track.applyConstraints({
-        width: { ideal: preset.width },
-        height: { ideal: preset.height },
+        width: { ideal: width },
+        height: { ideal: height },
+        aspectRatio: { ideal: VIDEO_ASPECT_RATIOS[aspectRatio] },
         frameRate: { ideal: frameRate, max: 30 },
       });
     } catch (error) {

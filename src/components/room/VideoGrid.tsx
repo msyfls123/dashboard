@@ -11,6 +11,10 @@ import {
 import { useEffect, useRef, type ReactNode } from "react";
 
 import { RoomAvatar } from "@/components/room/RoomAvatar";
+import {
+  videoAspectRatioCss,
+  type VideoAspectRatioKey,
+} from "@/lib/room/media";
 
 export interface VideoTileData {
   userId: string;
@@ -26,13 +30,14 @@ export interface VideoTileData {
 
 interface VideoGridProps {
   tiles: VideoTileData[];
+  aspectRatio: VideoAspectRatioKey;
   spotlightUserId: string | null;
   onSpotlight: (userId: string | null) => void;
   onToggleMute: (userId: string) => void;
   onToggleVideoHidden: (userId: string) => void;
 }
 
-function VideoSurface({
+export function VideoSurface({
   stream,
   muted,
   mirrored,
@@ -58,6 +63,7 @@ function VideoSurface({
       // Autoplay can fail until the first user interaction; ignore here.
     });
     return () => {
+      video.pause();
       if (video.srcObject === stream) {
         video.srcObject = null;
       }
@@ -70,7 +76,7 @@ function VideoSurface({
       autoPlay
       playsInline
       muted={muted}
-      className="h-full w-full object-cover"
+      className="h-full w-full object-contain"
       style={mirrored ? { transform: "scaleX(-1)" } : undefined}
     />
   );
@@ -109,6 +115,7 @@ function TileActionButton({
 
 function VideoTile({
   tile,
+  aspectRatio,
   spotlight,
   compact = false,
   onSpotlight,
@@ -116,6 +123,7 @@ function VideoTile({
   onToggleVideoHidden,
 }: {
   tile: VideoTileData;
+  aspectRatio: VideoAspectRatioKey;
   spotlight: boolean;
   compact?: boolean;
   onSpotlight: () => void;
@@ -149,12 +157,13 @@ function VideoTile({
           onSpotlight();
         }
       }}
-      className={`group relative aspect-video w-full cursor-pointer overflow-hidden rounded-xl border bg-neutral-950 text-white shadow-sm outline-none focus-visible:ring-2 focus-visible:ring-ring ${
-        compact ? "w-32 shrink-0 lg:w-full" : ""
+      className={`group relative w-full cursor-pointer overflow-hidden rounded-xl border bg-black text-white shadow-sm outline-none focus-visible:ring-2 focus-visible:ring-ring ${
+        compact ? "shrink-0" : ""
       }`}
+      style={{ aspectRatio: videoAspectRatioCss(aspectRatio) }}
     >
-      {tile.stream ? (
-        <div className={`absolute inset-0 ${showVideo ? "" : "invisible"}`}>
+      {showVideo && tile.stream ? (
+        <div className="absolute inset-0">
           <VideoSurface
             stream={tile.stream}
             muted={tile.isLocal || tile.muted}
@@ -263,6 +272,7 @@ function VideoTile({
 
 export function VideoGrid({
   tiles,
+  aspectRatio,
   spotlightUserId,
   onSpotlight,
   onToggleMute,
@@ -270,7 +280,10 @@ export function VideoGrid({
 }: VideoGridProps) {
   if (tiles.length === 0) {
     return (
-      <div className="flex aspect-video w-full items-center justify-center rounded-xl border border-dashed bg-muted/20 text-sm text-muted-foreground">
+      <div
+        className="flex w-full items-center justify-center rounded-xl border border-dashed bg-muted/20 text-sm text-muted-foreground"
+        style={{ aspectRatio: videoAspectRatioCss(aspectRatio) }}
+      >
         等待其他成员加入...
       </div>
     );
@@ -287,6 +300,7 @@ export function VideoGrid({
         <div className="min-w-0 flex-1">
           <VideoTile
             tile={spotlightTile}
+            aspectRatio={aspectRatio}
             spotlight
             onSpotlight={() => onSpotlight(null)}
             onToggleMute={() => onToggleMute(spotlightTile.userId)}
@@ -295,17 +309,19 @@ export function VideoGrid({
             }
           />
         </div>
-        <div className="flex gap-3 overflow-x-auto pb-1 lg:w-36 lg:flex-col lg:overflow-x-visible lg:overflow-y-auto lg:pb-0">
+        <div className="flex gap-3 overflow-x-auto pb-1 lg:w-36 lg:flex-col lg:overflow-x-auto lg:overflow-y-auto lg:pb-0">
           {others.map((tile) => (
-            <VideoTile
-              key={tile.userId}
-              tile={tile}
-              spotlight={false}
-              compact
-              onSpotlight={() => onSpotlight(tile.userId)}
-              onToggleMute={() => onToggleMute(tile.userId)}
-              onToggleVideoHidden={() => onToggleVideoHidden(tile.userId)}
-            />
+            <div key={tile.userId} className="w-32 shrink-0 lg:w-full">
+              <VideoTile
+                tile={tile}
+                aspectRatio={aspectRatio}
+                spotlight={false}
+                compact
+                onSpotlight={() => onSpotlight(tile.userId)}
+                onToggleMute={() => onToggleMute(tile.userId)}
+                onToggleVideoHidden={() => onToggleVideoHidden(tile.userId)}
+              />
+            </div>
           ))}
         </div>
       </div>
@@ -336,6 +352,7 @@ export function VideoGrid({
           <div key={tile.userId} className={tileClass}>
             <VideoTile
               tile={tile}
+              aspectRatio={aspectRatio}
               spotlight={false}
               onSpotlight={() =>
                 onSpotlight(
