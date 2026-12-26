@@ -152,10 +152,34 @@ export async function applyVideoSenderBitrate(
   }
 }
 
+export interface SelectedCandidatePairStats {
+  state: string | null;
+  localCandidateType: string | null;
+  remoteCandidateType: string | null;
+  localProtocol: string | null;
+  remoteProtocol: string | null;
+  localAddress: string | null;
+  remoteAddress: string | null;
+  localPort: number | null;
+  remotePort: number | null;
+  bytesSent: number | null;
+  bytesReceived: number | null;
+  availableOutgoingBitrate: number | null;
+  currentRoundTripTime: number | null;
+}
+
 export interface PeerStatsSummary {
   relay: boolean;
   bandwidthLimited: boolean;
   availableOutgoingBitrate: number | null;
+  selectedPair: SelectedCandidatePairStats | null;
+  rttMs: number | null;
+  videoFps: number | null;
+  videoFrames: number | null;
+  videoBytesReceived: number | null;
+  packetsLost: number | null;
+  packetsReceived: number | null;
+  packetLossPercent: number | null;
 }
 
 type StatsRecord = Record<string, unknown>;
@@ -166,6 +190,11 @@ function getNumber(value: unknown): number | null {
 
 function getString(value: unknown): string | null {
   return typeof value === "string" ? value : null;
+}
+
+function getCandidateAddress(candidate: StatsRecord | undefined): string | null {
+  if (!candidate) return null;
+  return getString(candidate.address) ?? getString(candidate.ip);
 }
 
 export async function analyzePeerStats(
@@ -208,28 +237,95 @@ export async function analyzePeerStats(
     }
   }
 
-  let relay = false;
-  let availableOutgoingBitrate: number | null = null;
-  if (selectedPair) {
-    const localCandidateId = getString(selectedPair.localCandidateId);
-    const localCandidate = localCandidateId
-      ? reports.get(localCandidateId)
-      : undefined;
-    relay = localCandidate?.candidateType === "relay";
-    availableOutgoingBitrate = getNumber(
-      selectedPair.availableOutgoingBitrate,
-    );
-  }
+  const localCandidateId = selectedPair
+    ? getString(selectedPair.localCandidateId)
+    : null;
+  const remoteCandidateId = selectedPair
+    ? getString(selectedPair.remoteCandidateId)
+    : null;
+  const localCandidate = localCandidateId
+    ? reports.get(localCandidateId)
+    : undefined;
+  const remoteCandidate = remoteCandidateId
+    ? reports.get(remoteCandidateId)
+    : undefined;
+
+  const localCandidateType = getString(localCandidate?.candidateType);
+  const remoteCandidateType = getString(remoteCandidate?.candidateType);
+  const relay =
+    localCandidateType === "relay" || remoteCandidateType === "relay";
+  const availableOutgoingBitrate = selectedPair
+    ? getNumber(selectedPair.availableOutgoingBitrate)
+    : null;
 
   let bandwidthLimited = false;
+  let inboundVideoFps: number | null = null;
+  let outboundVideoFps: number | null = null;
+  let inboundFramesDecoded: number | null = null;
+  let outboundFramesSent: number | null = null;
+  let inboundVideoBytes: number | null = null;
+  let outboundBytes = 0;
+  let inboundBytes = 0;
+  let hasOutboundBytes = false;
+  let hasInboundBytes = false;
+  let packetsLost = 0;
+  let packetsReceived = 0;
+  let hasPacketStats = false;
+  let remoteRttSum = 0;
+  let remoteRttCount = 0;
+  let remoteLossSum = 0;
+  let remoteLossCount = 0;
+
   for (const report of reports.values()) {
-    if (report.type !== "outbound-rtp") continue;
-    const kind = getString(report.kind) ?? getString(report.mediaType);
-    if (kind !== "video") continue;
-    if (getString(report.qualityLimitationReason) === "bandwidth") {
-      bandwidthLimited = true;
+    if (report.type === "outbound-rtp") {
+      const kind = getString(report.kind) ?? getString(report.mediaType);
+      if (kind !== "video") continue;
+      if (getString(report.qualityLimitationReason) === "bandwidth") {
+        bandwidthLimited = true;
+      }
+      const fps = getNumber(report.framesPerSecond);
+      if (fps != null) outboundVideoFps = fps;
+      const framesSent = getNumber(report.framesSent);
+      if (framesSent != null) outboundFramesSent = framesSent;
+      const bytesSent = getNumber(report.bytesSent);
+      if (bytesSent != null) {
+        outboundBytes += bytesSent;
+        hasOutboundBytes = true;
+      }
+    } else if (report.type === "inbound-rtp") {
+      const kind = getString(report.kind) ?? getString(report.mediaType);
+      const lost = getNumber(report.packetsLost);
+      const received = getNumber(report.packetsReceived);
+      if (lost != null || received != null) {
+        hasPacketStats = true;
+        packetsLost += Math.max(0, lost ?? 0);
+        packetsReceived += Math.max(0, received ?? 0);
+      }
+      if (kind !== "video") continue;
+      const fps = getNumber(report.framesPerSecond);
+      if (fps != null) inboundVideoFps = fps;
+      const framesDecoded = getNumber(report.framesDecoded);
+      if (framesDecoded != null) inboundFramesDecoded = framesDecoded;
+      const bytesReceived = getNumber(report.bytesReceived);
+      if (bytesReceived != null) {
+        inboundVideoBytes = (inboundVideoBytes ?? 0) + bytesReceived;
+        inboundBytes += bytesReceived;
+        hasInboundBytes = true;
+      }
+    } else if (report.type === "remote-inbound-rtp") {
+      const roundTripTime = getNumber(report.roundTripTime);
+      if (roundTripTime != null) {
+        remoteRttSum += roundTripTime;
+        remoteRttCount += 1;
+      }
+      const fractionLost = getNumber(report.fractionLost);
+      if (fractionLost != null) {
+        remoteLossSum += fractionLost;
+        remoteLossCount += 1;
+      }
     }
   }
+
   if (
     availableOutgoingBitrate != null &&
     availableOutgoingBitrate > 0 &&
@@ -238,5 +334,61 @@ export async function analyzePeerStats(
     bandwidthLimited = true;
   }
 
-  return { relay, bandwidthLimited, availableOutgoingBitrate };
+  let rttMs: number | null = null;
+  const pairRtt = selectedPair
+    ? getNumber(selectedPair.currentRoundTripTime)
+    : null;
+  if (pairRtt != null) {
+    rttMs = pairRtt * 1000;
+  } else if (remoteRttCount > 0) {
+    rttMs = (remoteRttSum / remoteRttCount) * 1000;
+  }
+
+  let packetLossPercent: number | null = null;
+  if (hasPacketStats && packetsLost + packetsReceived > 0) {
+    packetLossPercent = (packetsLost / (packetsLost + packetsReceived)) * 100;
+  } else if (remoteLossCount > 0) {
+    packetLossPercent = (remoteLossSum / remoteLossCount) * 100;
+  }
+
+  const pairBytesSent = selectedPair ? getNumber(selectedPair.bytesSent) : null;
+  const pairBytesReceived = selectedPair
+    ? getNumber(selectedPair.bytesReceived)
+    : null;
+
+  return {
+    relay,
+    bandwidthLimited,
+    availableOutgoingBitrate,
+    selectedPair: selectedPair
+      ? {
+          state: getString(selectedPair.state),
+          localCandidateType,
+          remoteCandidateType,
+          localProtocol: getString(localCandidate?.protocol),
+          remoteProtocol: getString(remoteCandidate?.protocol),
+          localAddress: getCandidateAddress(localCandidate),
+          remoteAddress: getCandidateAddress(remoteCandidate),
+          localPort: getNumber(localCandidate?.port),
+          remotePort: getNumber(remoteCandidate?.port),
+          bytesSent: pairBytesSent ?? (hasOutboundBytes ? outboundBytes : null),
+          bytesReceived:
+            pairBytesReceived ?? (hasInboundBytes ? inboundBytes : null),
+          availableOutgoingBitrate,
+          currentRoundTripTime: pairRtt,
+        }
+      : null,
+    rttMs,
+    videoFps: inboundVideoFps != null && inboundVideoFps > 0
+      ? inboundVideoFps
+      : (outboundVideoFps ?? inboundVideoFps),
+    videoFrames:
+      inboundFramesDecoded != null && inboundFramesDecoded > 0
+        ? inboundFramesDecoded
+        : (outboundFramesSent ?? inboundFramesDecoded),
+    videoBytesReceived: inboundVideoBytes,
+    packetsLost: hasPacketStats ? packetsLost : null,
+    packetsReceived: hasPacketStats ? packetsReceived : null,
+    packetLossPercent,
+  };
 }

@@ -9,12 +9,26 @@ import {
   fetchIceServers,
   type VideoResolutionKey,
 } from "@/lib/room/media";
+import {
+  roomDebugStore,
+  type PeerDebugTone,
+} from "@/lib/room/debug-store";
 import type { QualityPolicy } from "@/lib/room/types";
 
-const STATS_POLL_INTERVAL_MS = 3000;
+const STATS_POLL_INTERVAL_MS = 5000;
+const IDLE_CALLBACK_TIMEOUT_MS = 1500;
 const ADAPTIVE_DOWN_BANDWIDTH = 900_000;
 const ADAPTIVE_UP_BANDWIDTH = 1_200_000;
 const FALLBACK_STUN: RTCIceServer[] = DEFAULT_ICE_SERVERS;
+
+interface PeerRateSample {
+  at: number;
+  bytesSent: number | null;
+  bytesReceived: number | null;
+  packetsLost: number | null;
+  packetsReceived: number | null;
+  videoFrames: number | null;
+}
 
 interface PeerEntry {
   pc: RTCPeerConnection;
@@ -119,6 +133,30 @@ export function useRoomMedia({
   const goodStatsCountRef = useRef(0);
   const lastRelayRef = useRef<boolean | null>(null);
   const pollStatsRef = useRef<() => void>(() => {});
+  const pollingInFlightRef = useRef(false);
+  const peerRateSamplesRef = useRef<Map<string, PeerRateSample>>(new Map());
+
+  const syncDebugPeer = useCallback(
+    (
+      peerId: string,
+      entry: PeerEntry,
+      event?: { label: string; tone?: PeerDebugTone },
+    ) => {
+      const pc = entry.pc;
+      roomDebugStore.syncPeerState(
+        peerId,
+        {
+          connectionState: pc.connectionState,
+          iceConnectionState: pc.iceConnectionState,
+          iceGatheringState: pc.iceGatheringState,
+          signalingState: pc.signalingState,
+          pendingCandidates: entry.pendingCandidates.length,
+        },
+        event,
+      );
+    },
+    [],
+  );
 
   useEffect(() => {
     activeRef.current = active;
@@ -152,6 +190,7 @@ export function useRoomMedia({
       .then(({ iceServers, expiresAt }) => {
         iceServersRef.current = iceServers;
         iceServersExpiryRef.current = expiresAt ?? Date.now() + 3.5 * 60 * 60 * 1000;
+        if (activeRef.current) roomDebugStore.setIceServers(iceServers);
         return iceServers;
       })
       .catch((error) => {
@@ -159,6 +198,7 @@ export function useRoomMedia({
           "Failed to load TURN credentials; falling back to STUN",
           error,
         );
+        roomDebugStore.addError("TURN 凭据获取", error);
         iceServersExpiryRef.current = Date.now() + 60_000;
         return iceServersRef.current;
       })
@@ -245,78 +285,173 @@ export function useRoomMedia({
   }, []);
 
   const pollStats = useCallback(async () => {
+    if (pollingInFlightRef.current) return;
     const self = selfUserIdRef.current;
     if (!self || !activeRef.current) return;
-    const entries = Array.from(peersRef.current.values()).filter(
-      (entry) => !entry.closed && entry.pc.connectionState === "connected",
+    const entries = Array.from(peersRef.current.entries()).filter(
+      ([, entry]) => !entry.closed,
     );
     if (entries.length === 0) return;
 
-    let anyRelay = false;
-    let anyBandwidthLimited = false;
-    let minAvailable: number | null = null;
+    pollingInFlightRef.current = true;
+    try {
+      let anyRelay = false;
+      let anyBandwidthLimited = false;
+      let minAvailable: number | null = null;
+      let connectedCount = 0;
 
-    await Promise.all(
-      entries.map(async (entry) => {
+      for (const [peerId, entry] of entries) {
+        if (entry.closed) continue;
+        let summary;
         try {
-          const summary = await analyzePeerStats(entry.pc);
-          if (summary.relay) anyRelay = true;
-          if (summary.bandwidthLimited) anyBandwidthLimited = true;
-          if (summary.availableOutgoingBitrate != null) {
-            minAvailable =
-              minAvailable == null
-                ? summary.availableOutgoingBitrate
-                : Math.min(minAvailable, summary.availableOutgoingBitrate);
-          }
+          summary = await analyzePeerStats(entry.pc);
         } catch {
           // Stats can fail transiently while a connection is changing state.
+          continue;
         }
-      }),
-    );
 
-    if (anyRelay !== lastRelayRef.current) {
-      lastRelayRef.current = anyRelay;
-      sendPacketRef.current({ type: "relay-state", relay: anyRelay }, true);
-    }
+        const now = Date.now();
+        const previous = peerRateSamplesRef.current.get(peerId);
+        const elapsed = previous ? (now - previous.at) / 1000 : 0;
+        const bytesSent = summary.selectedPair?.bytesSent ?? null;
+        const bytesReceived = summary.selectedPair?.bytesReceived ?? null;
+        let sendBitrate: number | null = null;
+        let receiveBitrate: number | null = null;
+        if (previous && elapsed > 0.5) {
+          if (
+            bytesSent != null &&
+            previous.bytesSent != null &&
+            bytesSent >= previous.bytesSent
+          ) {
+            sendBitrate = ((bytesSent - previous.bytesSent) * 8) / elapsed;
+          }
+          if (
+            bytesReceived != null &&
+            previous.bytesReceived != null &&
+            bytesReceived >= previous.bytesReceived
+          ) {
+            receiveBitrate =
+              ((bytesReceived - previous.bytesReceived) * 8) / elapsed;
+          }
+        }
 
-    const policy = qualityPolicyRef.current;
-    if (policy?.mode === "forced" && policy.maxResolution === "480p") {
-      badStatsCountRef.current = 0;
-      goodStatsCountRef.current = 0;
-      return;
-    }
+        let packetLossPercent = summary.packetLossPercent;
+        if (
+          previous &&
+          summary.packetsLost != null &&
+          summary.packetsReceived != null &&
+          previous.packetsLost != null &&
+          previous.packetsReceived != null
+        ) {
+          const deltaLost = summary.packetsLost - previous.packetsLost;
+          const deltaReceived =
+            summary.packetsReceived - previous.packetsReceived;
+          if (deltaLost >= 0 && deltaReceived >= 0 && deltaLost + deltaReceived > 0) {
+            packetLossPercent =
+              (deltaLost / (deltaLost + deltaReceived)) * 100;
+          }
+        }
 
-    const limited =
-      anyBandwidthLimited ||
-      (minAvailable != null &&
-        minAvailable > 0 &&
-        minAvailable < ADAPTIVE_DOWN_BANDWIDTH);
-    const good =
-      !anyBandwidthLimited &&
-      (minAvailable == null || minAvailable >= ADAPTIVE_UP_BANDWIDTH);
+        let videoFps = summary.videoFps;
+        if (
+          videoFps == null &&
+          previous &&
+          elapsed > 0.5 &&
+          summary.videoFrames != null &&
+          previous.videoFrames != null &&
+          summary.videoFrames >= previous.videoFrames
+        ) {
+          videoFps = (summary.videoFrames - previous.videoFrames) / elapsed;
+        }
 
-    if (limited) {
-      badStatsCountRef.current += 1;
-      goodStatsCountRef.current = 0;
-      if (badStatsCountRef.current >= 2 && !adaptiveDownRef.current) {
-        adaptiveDownRef.current = true;
+        peerRateSamplesRef.current.set(peerId, {
+          at: now,
+          bytesSent,
+          bytesReceived,
+          packetsLost: summary.packetsLost,
+          packetsReceived: summary.packetsReceived,
+          videoFrames: summary.videoFrames,
+        });
+
+        syncDebugPeer(peerId, entry);
+        roomDebugStore.setPeerStats(peerId, {
+          selectedPair: summary.selectedPair,
+          relay: summary.relay,
+          rttMs: summary.rttMs,
+          videoFps,
+          sendBitrate,
+          receiveBitrate,
+          packetLossPercent,
+          availableOutgoingBitrate: summary.availableOutgoingBitrate,
+          bandwidthLimited: summary.bandwidthLimited,
+          bytesSent,
+          bytesReceived,
+          videoReceiving:
+            summary.videoBytesReceived != null &&
+            summary.videoBytesReceived > 0,
+          lastStatsAt: new Date(now).toISOString(),
+        });
+
+        if (entry.pc.connectionState !== "connected") continue;
+        connectedCount += 1;
+        if (summary.relay) anyRelay = true;
+        if (summary.bandwidthLimited) anyBandwidthLimited = true;
+        if (summary.availableOutgoingBitrate != null) {
+          minAvailable =
+            minAvailable == null
+              ? summary.availableOutgoingBitrate
+              : Math.min(minAvailable, summary.availableOutgoingBitrate);
+        }
+      }
+
+      if (connectedCount === 0) return;
+
+      if (anyRelay !== lastRelayRef.current) {
+        lastRelayRef.current = anyRelay;
+        sendPacketRef.current({ type: "relay-state", relay: anyRelay }, true);
+      }
+
+      const policy = qualityPolicyRef.current;
+      if (policy?.mode === "forced" && policy.maxResolution === "480p") {
         badStatsCountRef.current = 0;
-        void applyQualityToAll();
-      }
-    } else if (good) {
-      goodStatsCountRef.current += 1;
-      badStatsCountRef.current = 0;
-      if (goodStatsCountRef.current >= 3 && adaptiveDownRef.current) {
-        adaptiveDownRef.current = false;
         goodStatsCountRef.current = 0;
-        void applyQualityToAll();
+        return;
       }
+
+      const limited =
+        anyBandwidthLimited ||
+        (minAvailable != null &&
+          minAvailable > 0 &&
+          minAvailable < ADAPTIVE_DOWN_BANDWIDTH);
+      const good =
+        !anyBandwidthLimited &&
+        (minAvailable == null || minAvailable >= ADAPTIVE_UP_BANDWIDTH);
+
+      if (limited) {
+        badStatsCountRef.current += 1;
+        goodStatsCountRef.current = 0;
+        if (badStatsCountRef.current >= 2 && !adaptiveDownRef.current) {
+          adaptiveDownRef.current = true;
+          badStatsCountRef.current = 0;
+          void applyQualityToAll();
+        }
+      } else if (good) {
+        goodStatsCountRef.current += 1;
+        badStatsCountRef.current = 0;
+        if (goodStatsCountRef.current >= 3 && adaptiveDownRef.current) {
+          adaptiveDownRef.current = false;
+          goodStatsCountRef.current = 0;
+          void applyQualityToAll();
+        }
+      }
+    } finally {
+      pollingInFlightRef.current = false;
     }
-  }, [applyQualityToAll]);
+  }, [applyQualityToAll, syncDebugPeer]);
 
   useEffect(() => {
     pollStatsRef.current = () => {
-      void pollStats();
+      void pollStats().catch(() => {});
     };
   }, [pollStats]);
 
@@ -326,6 +461,8 @@ export function useRoomMedia({
       peerGenerationsRef.current.set(peerId, currentGeneration + 1);
       peerPromisesRef.current.delete(peerId);
       pendingCandidatesRef.current.delete(peerId);
+      peerRateSamplesRef.current.delete(peerId);
+      roomDebugStore.removePeer(peerId);
 
       const entry = peersRef.current.get(peerId);
       if (entry) {
@@ -410,6 +547,8 @@ export function useRoomMedia({
           pendingCandidatesRef.current.delete(peerId);
         }
 
+        syncDebugPeer(peerId, entry);
+
         pc.onicecandidate = (event) => {
           if (entry.closed || !event.candidate) return;
           sendPacketRef.current(
@@ -444,6 +583,46 @@ export function useRoomMedia({
           }));
         };
 
+        pc.onicegatheringstatechange = () => {
+          if (entry.closed) return;
+          if (pc.iceGatheringState === "gathering") {
+            syncDebugPeer(peerId, entry, { label: "ICE Gathering Started" });
+          } else if (pc.iceGatheringState === "complete") {
+            syncDebugPeer(peerId, entry, { label: "ICE Gathering Complete" });
+          } else {
+            syncDebugPeer(peerId, entry);
+          }
+        };
+
+        pc.oniceconnectionstatechange = () => {
+          if (entry.closed) return;
+          const state = pc.iceConnectionState;
+          if (state === "checking") {
+            syncDebugPeer(peerId, entry, { label: "ICE Checking" });
+          } else if (state === "connected" || state === "completed") {
+            syncDebugPeer(peerId, entry, {
+              label: "ICE Connected",
+              tone: "success",
+            });
+          } else if (state === "disconnected") {
+            syncDebugPeer(peerId, entry, {
+              label: "ICE Disconnected",
+              tone: "warning",
+            });
+          } else if (state === "failed") {
+            syncDebugPeer(peerId, entry, {
+              label: "ICE Failed",
+              tone: "error",
+            });
+          } else {
+            syncDebugPeer(peerId, entry);
+          }
+        };
+
+        pc.onsignalingstatechange = () => {
+          if (!entry.closed) syncDebugPeer(peerId, entry);
+        };
+
         pc.onconnectionstatechange = () => {
           if (entry.closed) return;
           const state = pc.connectionState;
@@ -451,14 +630,27 @@ export function useRoomMedia({
             ...previous,
             [peerId]: state,
           }));
-          if (state === "connected") {
-            pollStatsRef.current();
+          if (state === "disconnected") {
+            syncDebugPeer(peerId, entry, {
+              label: "Connection Disconnected",
+              tone: "warning",
+            });
           } else if (state === "failed") {
+            syncDebugPeer(peerId, entry, {
+              label: "Connection Failed",
+              tone: "error",
+            });
+            roomDebugStore.addError("PeerConnection", `${peerId} connection failed`);
             try {
               pc.restartIce();
             } catch {
               // ICE restart is best-effort.
             }
+          } else {
+            syncDebugPeer(peerId, entry);
+          }
+          if (state === "connected") {
+            pollStatsRef.current();
           }
         };
 
@@ -486,6 +678,7 @@ export function useRoomMedia({
             }
           } catch (error) {
             console.error("Failed to create offer", error);
+            roomDebugStore.addError("创建 Offer", error);
           } finally {
             entry.makingOffer = false;
           }
@@ -513,7 +706,12 @@ export function useRoomMedia({
       });
       return promise;
     },
-    [attachLocalTracks, ensureIceServers, getDesiredResolution],
+    [
+      attachLocalTracks,
+      ensureIceServers,
+      getDesiredResolution,
+      syncDebugPeer,
+    ],
   );
 
   const handleOffer = useCallback(
@@ -564,6 +762,7 @@ export function useRoomMedia({
         }
       } catch (error) {
         console.error("Failed to handle offer", error);
+        roomDebugStore.addError("处理 Offer", error);
       } finally {
         entry.suppressNegotiation = false;
       }
@@ -587,6 +786,7 @@ export function useRoomMedia({
         await flushPendingCandidates(entry);
       } catch (error) {
         console.error("Failed to handle answer", error);
+        roomDebugStore.addError("处理 Answer", error);
       }
     },
     [flushPendingCandidates],
@@ -607,6 +807,7 @@ export function useRoomMedia({
         } catch (error) {
           if (!entry.ignoreOffer) {
             console.warn("Failed to add ICE candidate", error);
+            roomDebugStore.addError("ICE Candidate", error);
           }
         }
       } else {
@@ -769,6 +970,7 @@ export function useRoomMedia({
       notifyMediaState();
     } catch (error) {
       console.error("Failed to acquire local media", error);
+      roomDebugStore.addError("本地媒体", error);
       setMediaError(
         error instanceof Error
           ? error.message
@@ -791,15 +993,62 @@ export function useRoomMedia({
   useEffect(() => {
     if (!active || !selfUserId) return;
 
+    roomDebugStore.reset(iceServersRef.current);
+    peerRateSamplesRef.current.clear();
     void ensureIceServers();
     void requestLocalMedia();
 
-    const interval = window.setInterval(() => {
-      pollStatsRef.current();
-    }, STATS_POLL_INTERVAL_MS);
+    const idleWindow = window as unknown as {
+      requestIdleCallback?: (
+        callback: () => void,
+        options?: { timeout?: number },
+      ) => number;
+      cancelIdleCallback?: (id: number) => void;
+    };
+    let cancelled = false;
+    let timerId: number | null = null;
+    let idleId: number | null = null;
+    let lastRunAt = Date.now();
+
+    function runPoll() {
+      if (cancelled) return;
+      if (document.hidden) {
+        scheduleNext();
+        return;
+      }
+      lastRunAt = Date.now();
+      void pollStats()
+        .catch(() => {})
+        .finally(() => {
+          if (!cancelled) scheduleNext();
+        });
+    }
+
+    function scheduleNext() {
+      if (cancelled) return;
+      const delay = Math.max(
+        0,
+        STATS_POLL_INTERVAL_MS - (Date.now() - lastRunAt),
+      );
+      timerId = window.setTimeout(() => {
+        timerId = null;
+        if (cancelled) return;
+        if (typeof idleWindow.requestIdleCallback === "function") {
+          idleId = idleWindow.requestIdleCallback(runPoll, {
+            timeout: IDLE_CALLBACK_TIMEOUT_MS,
+          });
+        } else {
+          runPoll();
+        }
+      }, delay);
+    }
+
+    scheduleNext();
 
     return () => {
-      window.clearInterval(interval);
+      cancelled = true;
+      if (timerId != null) window.clearTimeout(timerId);
+      if (idleId != null) idleWindow.cancelIdleCallback?.(idleId);
       for (const track of localStreamRef.current?.getTracks() ?? []) {
         track.stop();
       }
@@ -813,11 +1062,13 @@ export function useRoomMedia({
         closePeer(peerId);
       }
       pendingCandidatesRef.current.clear();
+      peerRateSamplesRef.current.clear();
       appliedResolutionRef.current = null;
       adaptiveDownRef.current = false;
       badStatsCountRef.current = 0;
       goodStatsCountRef.current = 0;
       lastRelayRef.current = null;
+      roomDebugStore.reset();
 
       setLocalStream(null);
       setLocalCameraOn(false);

@@ -27,6 +27,7 @@ import {
 import type { NavLink } from "@/components/AppSidebar";
 import { DashboardShell } from "@/components/DashboardShell";
 import { RoomAvatar } from "@/components/room/RoomAvatar";
+import { RoomDebugPanel } from "@/components/room/RoomDebugPanel";
 import { VideoGrid, type VideoTileData } from "@/components/room/VideoGrid";
 import { useRoomMedia } from "@/components/room/useRoomMedia";
 import { Button, buttonVariants } from "@/components/ui/button";
@@ -63,7 +64,7 @@ type SocketStatus =
   | "reconnecting"
   | "closed";
 
-type BottomTab = "manage" | "members";
+type BottomTab = "manage" | "members" | "debug";
 
 function formatGmt8(iso: string): string {
   const date = new Date(iso);
@@ -1150,6 +1151,19 @@ export function RoomPage({
                 >
                   成员列表（{participants.length}）
                 </button>
+                <button
+                  type="button"
+                  role="tab"
+                  aria-selected={bottomTab === "debug"}
+                  onClick={() => setBottomTab("debug")}
+                  className={`flex-1 px-4 py-3 text-sm font-medium transition-colors ${
+                    bottomTab === "debug"
+                      ? "border-b-2 border-primary text-foreground"
+                      : "text-muted-foreground hover:text-foreground"
+                  }`}
+                >
+                  调试信息
+                </button>
               </div>
 
               <div className="p-5" role="tabpanel">
@@ -1267,7 +1281,7 @@ export function RoomPage({
                       ) : null}
                     </div>
                   </div>
-                ) : (
+                ) : bottomTab === "members" ? (
                   <div>
                     <div className="flex items-center justify-between gap-4">
                       <div>
@@ -1358,6 +1372,13 @@ export function RoomPage({
                       })}
                     </ul>
                   </div>
+                ) : (
+                  <RoomDebugPanel
+                    participants={participants}
+                    socketStatus={socketStatusLabel(socketStatus)}
+                    mediaError={media.mediaError}
+                    generalError={error}
+                  />
                 )}
               </div>
             </div>
