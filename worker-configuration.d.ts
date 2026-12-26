@@ -9,6 +9,7 @@ interface __BaseEnv_Env {
 	HEALTH_DB: D1Database;
 	ROOM_DB: D1Database;
 	ASSETS: Fetcher;
+	CF_VERSION_METADATA: WorkerVersionMetadata;
 	COOKIE_DOMAIN: "ebichu.cc";
 	ACCESS_KEY_ID: string;
 	SECRET_ACCESS_KEY: string;

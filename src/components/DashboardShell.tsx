@@ -13,6 +13,7 @@ interface DashboardShellProps {
   links: NavLink[];
   user?: { email: string } | null;
   returnTo?: string;
+  versionId?: string;
   children: ReactNode;
 }
 
@@ -22,12 +23,18 @@ export function DashboardShell({
   links,
   user,
   returnTo,
+  versionId,
   children,
 }: DashboardShellProps) {
   return (
     <TooltipProvider>
       <SidebarProvider>
-        <AppSidebar links={links} user={user} returnTo={returnTo} />
+        <AppSidebar
+          links={links}
+          user={user}
+          returnTo={returnTo}
+          versionId={versionId}
+        />
         <SidebarInset>
           {/* Desktop: slim toolbar with the sidebar toggle. */}
           <div className="hidden h-12 shrink-0 items-center px-4 md:flex">
@@ -41,7 +48,11 @@ export function DashboardShell({
                   ebichu ❤️
                 </a>
                 {user ? (
-                  <UserAvatarMenu email={user.email} variant="header" />
+                  <UserAvatarMenu
+                    email={user.email}
+                    versionId={versionId}
+                    variant="header"
+                  />
                 ) : (
                   <LoginLink variant="header" returnTo={returnTo} />
                 )}

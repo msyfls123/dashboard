@@ -32,6 +32,7 @@ interface HealthPageProps {
   links: NavLink[];
   user: { email: string };
   returnTo: string;
+  versionId?: string;
   huaweiStatus?: string | null;
   huaweiMessage?: string | null;
 }
@@ -41,6 +42,7 @@ export function HealthPage({
   links,
   user,
   returnTo,
+  versionId,
   huaweiStatus,
   huaweiMessage,
 }: HealthPageProps) {
@@ -166,7 +168,12 @@ export function HealthPage({
   }, [loadOverview]);
 
   return (
-    <DashboardShell links={links} user={user} returnTo={returnTo}>
+    <DashboardShell
+      links={links}
+      user={user}
+      returnTo={returnTo}
+      versionId={versionId}
+    >
       <section className="mt-8 max-w-5xl space-y-5 md:mt-0">
         <header>
           <h1 className="text-2xl font-semibold">Health</h1>

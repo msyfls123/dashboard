@@ -1,3 +1,4 @@
+import { env } from "cloudflare:workers";
 import { defineMiddleware } from "astro:middleware";
 import { bearerToken } from "@ebichu-cc/auth";
 import { getAuth } from "./lib/auth";
@@ -9,6 +10,12 @@ import { readSessionToken } from "./lib/session";
  * The bearer token takes precedence when both are present.
  */
 export const onRequest = defineMiddleware(async (context, next) => {
+  const versionId = env.CF_VERSION_METADATA?.id?.trim();
+  context.locals.versionId =
+    !versionId || versionId === "local" || import.meta.env.DEV
+      ? "local"
+      : versionId;
+
   const headerToken = bearerToken(
     context.request.headers.get("authorization"),
   );

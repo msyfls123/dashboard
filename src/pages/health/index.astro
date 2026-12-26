@@ -23,6 +23,7 @@ const huaweiMessage = Astro.url.searchParams.get("message");
         links={NAV_LINKS}
         user={{ email: user.email }}
         returnTo={Astro.url.href}
+        versionId={Astro.locals.versionId}
         huaweiStatus={huaweiStatus}
         huaweiMessage={huaweiMessage}
     />

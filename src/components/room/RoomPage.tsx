@@ -45,6 +45,7 @@ interface RoomPageProps {
   links: NavLink[];
   user: { email: string };
   returnTo: string;
+  versionId?: string;
   room: RoomSummary | null;
   participants: RoomParticipant[];
   membership: RoomParticipant | null;
@@ -133,6 +134,7 @@ export function RoomPage({
   links,
   user,
   returnTo,
+  versionId,
   room: initialRoom,
   participants: initialParticipants,
   membership: initialMembership,
@@ -732,7 +734,12 @@ export function RoomPage({
 
   if (!room) {
     return (
-      <DashboardShell links={links} user={user} returnTo={returnTo}>
+      <DashboardShell
+        links={links}
+        user={user}
+        returnTo={returnTo}
+        versionId={versionId}
+      >
         <section className="mt-8 max-w-5xl space-y-5 md:mt-0">
           <header className="flex items-center justify-between gap-4">
             <h1 className="text-2xl font-semibold">房间不存在</h1>
@@ -748,7 +755,12 @@ export function RoomPage({
 
   if (room.status === "closed") {
     return (
-      <DashboardShell links={links} user={user} returnTo={returnTo}>
+      <DashboardShell
+        links={links}
+        user={user}
+        returnTo={returnTo}
+        versionId={versionId}
+      >
         <section className="mt-8 max-w-5xl space-y-5 md:mt-0">
           <header className="flex items-center justify-between gap-4">
             <div>
@@ -819,7 +831,12 @@ export function RoomPage({
   });
 
   return (
-    <DashboardShell links={links} user={user} returnTo={returnTo}>
+    <DashboardShell
+      links={links}
+      user={user}
+      returnTo={returnTo}
+      versionId={versionId}
+    >
       <section className="mt-8 max-w-7xl space-y-5 md:mt-0">
         <header className="flex flex-wrap items-start justify-between gap-4">
           <div>

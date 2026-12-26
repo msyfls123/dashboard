@@ -57,9 +57,11 @@ function AvatarCircle({
 */
 export function UserAvatarMenu({
   email,
+  versionId = "local",
   variant = "header",
 }: {
   email: string;
+  versionId?: string;
   variant?: Variant;
 }) {
   const menu = (
@@ -93,6 +95,17 @@ export function UserAvatarMenu({
       >
         <DropdownMenuGroup>
           <DropdownMenuLabel className="truncate">{email}</DropdownMenuLabel>
+        </DropdownMenuGroup>
+        <DropdownMenuSeparator />
+        <DropdownMenuGroup>
+          <DropdownMenuLabel className="flex flex-col gap-0.5">
+            <span className="text-xs font-normal text-muted-foreground">
+              Cloudflare Version ID
+            </span>
+            <span className="font-mono text-xs break-all text-foreground">
+              {versionId}
+            </span>
+          </DropdownMenuLabel>
         </DropdownMenuGroup>
         <DropdownMenuSeparator />
         <DropdownMenuGroup>

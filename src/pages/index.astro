@@ -23,5 +23,6 @@ const links = NAV_LINKS;
         links={links}
         user={user ? { email: user.email } : null}
         returnTo={returnTo}
+        versionId={Astro.locals.versionId}
     />
 </Layout>

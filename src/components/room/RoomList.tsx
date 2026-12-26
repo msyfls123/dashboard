@@ -29,6 +29,7 @@ interface RoomListProps {
   links: NavLink[];
   user: { email: string };
   returnTo: string;
+  versionId?: string;
   initialRooms: RoomSummary[];
 }
 
@@ -50,6 +51,7 @@ export function RoomList({
   links,
   user,
   returnTo,
+  versionId,
   initialRooms,
 }: RoomListProps) {
   const [rooms, setRooms] = useState<RoomSummary[]>(initialRooms);
@@ -151,7 +153,12 @@ export function RoomList({
   }, []);
 
   return (
-    <DashboardShell links={links} user={user} returnTo={returnTo}>
+    <DashboardShell
+      links={links}
+      user={user}
+      returnTo={returnTo}
+      versionId={versionId}
+    >
       <section className="mt-8 max-w-5xl space-y-5 md:mt-0">
         <header>
           <h1 className="text-2xl font-semibold">Room</h1>

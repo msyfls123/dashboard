@@ -24,11 +24,17 @@ interface AppSidebarProps {
   links: NavLink[];
   user?: { email: string } | null;
   returnTo?: string;
+  versionId?: string;
 }
 
 const isExternal = (url: string) => url.startsWith("http");
 
-export function AppSidebar({ links, user, returnTo }: AppSidebarProps) {
+export function AppSidebar({
+  links,
+  user,
+  returnTo,
+  versionId,
+}: AppSidebarProps) {
   // The sidebar is desktop-only; mobile uses the floating header instead.
   const isMobile = useIsMobile();
   const { state } = useSidebar();
@@ -84,7 +90,11 @@ export function AppSidebar({ links, user, returnTo }: AppSidebarProps) {
 
       <SidebarFooter>
         {user ? (
-          <UserAvatarMenu email={user.email} variant="sidebar" />
+          <UserAvatarMenu
+            email={user.email}
+            versionId={versionId}
+            variant="sidebar"
+          />
         ) : (
           <LoginLink variant="sidebar" returnTo={returnTo} />
         )}
