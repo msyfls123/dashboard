@@ -586,11 +586,13 @@ export class CallRoom extends DurableObject<Env> {
     await this.removePendingLeaveForUser(meta.userId);
 
     const leftAt = new Date().toISOString();
+    const onlineUserIds = this.getOnlineUserIds(ws);
     const result = await leaveRoomParticipant(
       this.env.ROOM_DB,
       meta.roomId,
       meta.userId,
       leftAt,
+      onlineUserIds,
     );
     if (result) {
       this.room = result.room;
@@ -618,6 +620,7 @@ export class CallRoom extends DurableObject<Env> {
             ws,
           );
         }
+        this.broadcastQualityPolicy(ws);
       } else {
         this.broadcast(
           {
@@ -674,11 +677,13 @@ export class CallRoom extends DurableObject<Env> {
     leftAt: string,
   ): Promise<void> {
     if (!this.roomId) return;
+    const onlineUserIds = this.getOnlineUserIds();
     const result = await leaveRoomParticipant(
       this.env.ROOM_DB,
       this.roomId,
       userId,
       leftAt,
+      onlineUserIds,
     );
     if (!result) return;
 
@@ -725,6 +730,7 @@ export class CallRoom extends DurableObject<Env> {
         participants: this.participantsWithPresence(),
       });
     }
+    this.broadcastQualityPolicy();
   }
 
   private async closeRoomInternal(
@@ -843,7 +849,7 @@ export class CallRoom extends DurableObject<Env> {
   private getOnlineUserIds(exclude?: WebSocket): Set<string> {
     const online = new Set<string>();
     for (const socket of this.ctx.getWebSockets()) {
-      if (socket === exclude) continue;
+      if (socket === exclude || socket.readyState === 3) continue;
       const meta = readAttachment(socket);
       if (meta) online.add(meta.userId);
     }
@@ -876,10 +882,11 @@ export class CallRoom extends DurableObject<Env> {
     return false;
   }
 
-  private buildQualityPolicy(): QualityPolicy | null {
+  private buildQualityPolicy(exclude?: WebSocket): QualityPolicy | null {
     if (!this.room) return null;
     const relayUsers = new Set<string>();
     for (const socket of this.ctx.getWebSockets()) {
+      if (socket === exclude || socket.readyState === 3) continue;
       const meta = readAttachment(socket);
       if (meta?.relay) relayUsers.add(meta.userId);
     }
@@ -894,10 +901,10 @@ export class CallRoom extends DurableObject<Env> {
     };
   }
 
-  private broadcastQualityPolicy(): void {
-    const policy = this.buildQualityPolicy();
+  private broadcastQualityPolicy(exclude?: WebSocket): void {
+    const policy = this.buildQualityPolicy(exclude);
     if (!policy) return;
-    this.broadcast({ type: "quality-policy", ...policy });
+    this.broadcast({ type: "quality-policy", ...policy }, exclude);
   }
 
   private async getPendingLeaves(): Promise<PendingLeaves> {

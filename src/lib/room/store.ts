@@ -365,6 +365,7 @@ export async function leaveRoomParticipant(
   roomId: string,
   userId: string,
   leftAt: string = new Date().toISOString(),
+  onlineUserIds?: ReadonlySet<string>,
 ): Promise<LeaveParticipantResult | null> {
   const room = await getRoomRecord(db, roomId);
   if (!room) return null;
@@ -401,7 +402,10 @@ export async function leaveRoomParticipant(
 
   let newAdminUserId: string | null = null;
   if (room.adminUserId === userId) {
-    const next = participants[0];
+    const online = onlineUserIds ?? new Set<string>();
+    const next =
+      participants.find((participant) => online.has(participant.userId)) ??
+      participants[0];
     if (next) {
       newAdminUserId = next.userId;
       await setRoomAdmin(db, roomId, next.userId, leftAt);

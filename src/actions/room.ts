@@ -8,7 +8,11 @@ import { env } from "cloudflare:workers";
 
 import { hashRoomPassword } from "@/lib/room/password";
 import {
-  createRoom,
+  createRoomForUser,
+  initializeCallRoom,
+  RoomInputError,
+} from "@/lib/room/service";
+import {
   getRoomRecord,
   listActiveRooms,
   toRoomSummary,
@@ -37,64 +41,24 @@ export const room = {
     handler: async (input, context) => {
       const user = requireUser(context);
 
-      const name = input.name.trim();
-      if (
-        name.length < ROOM_LIMITS.nameMin ||
-        name.length > ROOM_LIMITS.nameMax
-      ) {
-        throw new ActionError({
-          code: "BAD_REQUEST",
-          message: `房间名需为 ${ROOM_LIMITS.nameMin}–${ROOM_LIMITS.nameMax} 个字符`,
-        });
-      }
-
-      if (
-        !Number.isInteger(input.maxParticipants) ||
-        input.maxParticipants < ROOM_LIMITS.minParticipants ||
-        input.maxParticipants > ROOM_LIMITS.maxParticipants
-      ) {
-        throw new ActionError({
-          code: "BAD_REQUEST",
-          message: `容纳人数需为 ${ROOM_LIMITS.minParticipants}–${ROOM_LIMITS.maxParticipants} 人`,
-        });
-      }
-
-      const rawPassword = input.password ?? "";
-      let hashedPassword: { hash: string; salt: string } | null = null;
-      if (rawPassword !== "") {
-        if (
-          rawPassword.length < ROOM_LIMITS.passwordMin ||
-          rawPassword.length > ROOM_LIMITS.passwordMax
-        ) {
-          throw new ActionError({
-            code: "BAD_REQUEST",
-            message: `房间密码长度需为 ${ROOM_LIMITS.passwordMin}–${ROOM_LIMITS.passwordMax} 个字符`,
-          });
-        }
-        hashedPassword = await hashRoomPassword(rawPassword);
-      }
-
-      const created = await createRoom(env.ROOM_DB, {
-        name,
-        maxParticipants: input.maxParticipants,
-        passwordHash: hashedPassword?.hash ?? null,
-        passwordSalt: hashedPassword?.salt ?? null,
-        createdBy: user.id,
-        creatorEmail: user.email,
-      });
-
+      let created;
       try {
-        const stub = env.CALL_ROOM.get(env.CALL_ROOM.idFromName(created.id));
-        await stub.fetch(
-          new Request("https://call-room.internal/internal/init", {
-            method: "POST",
-            headers: { "content-type": "application/json" },
-            body: JSON.stringify({ roomId: created.id }),
-          }),
+        created = await createRoomForUser(
+          env.ROOM_DB,
+          { id: user.id, email: user.email },
+          input,
         );
       } catch (error) {
-        console.error("Failed to initialize CallRoom Durable Object", error);
+        if (error instanceof RoomInputError) {
+          throw new ActionError({
+            code: "BAD_REQUEST",
+            message: error.message,
+          });
+        }
+        throw error;
       }
+
+      await initializeCallRoom(env.CALL_ROOM, created.id);
 
       return { room: created };
     },

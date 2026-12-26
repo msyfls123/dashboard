@@ -11,6 +11,9 @@
 		"preview": "astro build && astro preview",
 		"astro": "astro",
 		"generate-types": "wrangler types",
+		"test:contract": "node --test tests/room-protocol.test.mjs",
+		"test:integration": "node --test tests/room-integration.test.mjs",
+		"verify": "npm run test:contract && npm run build && npm run test:integration",
 		"deploy": "astro build && wrangler deploy",
 		"room:migrate:local": "wrangler d1 migrations apply ROOM_DB --local --persist-to ../.ebichu-state",
 		"room:migrate:remote": "wrangler d1 migrations apply ROOM_DB --remote",
@@ -44,6 +47,8 @@
 	"devDependencies": {
 		"@types/d3": "^7.4.3",
 		"@types/node": "^26.6.5",
-		"wrangler": "^4.151.0"
+		"ajv": "^8.20.0",
+		"wrangler": "^4.151.0",
+		"ws": "^8.21.0"
 	}
 }

@@ -1,7 +1,8 @@
 # CallRoom 设计文档
 
-- 状态：Phase A + Phase B + Phase C（房间元数据、列表、加入、分享、Durable Object 在线成员与聊天、WebRTC 音视频、自适应分辨率/TURN 策略）已实现；Phase D 见第 16 节
+- 状态：Phase A + Phase B + Phase C（房间元数据、列表、加入、分享、Durable Object 在线成员与聊天、WebRTC 音视频、自适应分辨率/TURN 策略）已实现；Phase D 已补充 fixtures 契约测试、真实 Worker 集成契约测试、GitHub Actions 校验与部署流水线
 - 目标：在 dashboard 中提供基于 Cloudflare Durable Object 的多人 WebRTC 房间，支持房间创建/加入、密码校验、链接分享、视频通话、文字聊天、管理员机制与自动关闭。
+- 相关文档：[信令协议](./signaling-protocol.md) · [实现核对](./implementation-audit.md) · [Rust 客户端接入方案](./rust-client-integration.md) · [共享协议 schema](./protocol/v1/room-protocol.schema.json)
 
 ---
 
@@ -412,7 +413,7 @@ env.CALL_ROOM.idFromName(roomId)
 - `leave`：主动离开房间
 - `ping`：可选应用层心跳
 
-服务端 -> 客户端：
+- 服务端 -> 客户端：
 
 - `room-state`：连接成功后的完整房间快照（成员、角色、管理员、自己信息、可选最近聊天）
 - `participant-joined` / `participant-left`
@@ -421,6 +422,8 @@ env.CALL_ROOM.idFromName(roomId)
 - `chat`
 - `media-state`
 - `room-closed`
+- `quality-policy`
+- `pong`
 - `error`
 
 ---
@@ -489,8 +492,9 @@ const iceServers = [
 #### 9.2.1 视频分辨率策略（480p / 720p 自适应）
 
 - 本地视频默认在 480p 与 720p 之间自适应：
-  - 720p 目标约 `1280×720`，480p 目标约 `854×480`，音频保持约 64kbps。
-  - 客户端通过 `getUserMedia` 约束与 `RTCRtpSender.setParameters()`（`scaleResolutionDownBy` / `maxBitrate`）或 `applyConstraints()` 动态切换；参考 `getStats()` 的可用发送带宽、丢包与 RTT 在带宽不足时降级到 480p，恢复后升回 720p。
+  - 采集宽高比：桌面 `4:3`；移动端竖屏 `9:16`、横屏 `16:9`。展示框统一 `4:3`，视频以 `object-contain` 居中显示，不同比例内容自动留黑边。
+  - 720p 使用短边 720（4:3 约 `960×720`，16:9 约 `1280×720`）；480p 使用短边 480（4:3 约 `640×480`，16:9 约 `854×480`）。视频最大码率为 720p `1_500_000` bps / 480p `800_000` bps；音频使用浏览器默认 Opus，当前未显式设置音频码率上限。
+  - 客户端通过 `getUserMedia` 约束（优先 `aspectRatio: exact`，失败回退 `ideal`）与 `RTCRtpSender.setParameters()`（`maxBitrate`）或 `applyConstraints()` 动态切换；参考 `getStats()` 的可用发送带宽、丢包与 RTT 在带宽不足时降级到 480p，恢复后升回 720p。
 - TURN 中继阈值（服务端强制）：
   - 客户端通过 `RTCPeerConnection.getStats()` 检查当前选中的 ICE candidate pair，若 `candidateType === "relay"` 则视为正在通过 TURN 服务器传输，并通过 WebSocket `relay-state` 消息上报给 DO。
   - DO 维护每个在线参与者的 relay 状态，并统计 `relayCount`。
@@ -503,8 +507,8 @@ const iceServers = [
 
 ### 9.3 本地媒体
 
-- 进入房间后请求 `getUserMedia({ video: true, audio: true })`
-- 用户可随时开启/关闭摄像头（`track.enabled` 切换）和麦克风（可选）
+- 进入房间后请求 `getUserMedia`，视频约束为 720p 短边 + 当前场景宽高比（桌面 `4:3`、移动竖屏 `9:16`、移动横屏 `16:9`），音频启用 echoCancellation / noiseSuppression / autoGainControl。
+- 用户可随时开启/关闭摄像头（`track.enabled` 切换）和麦克风
 - 用户拒绝权限 / 无设备：
   - 仍允许加入房间（无摄像头、仅音频、无声无摄像头均可，仅接收/聊天）
   - 展示提示，后续可重新请求权限；如果需要从无轨道变为有轨道，需要重新协商（SDP）
@@ -513,9 +517,15 @@ const iceServers = [
 
 ### 9.4 连接失败与重连
 
-- 监听 WebRTC `iceconnectionstatechange` / `connectionstatechange`，失败时尝试 ICE restart 或重建 PeerConnection
-- WebSocket 断线后自动重连（bounded retry）；服务端给予短宽限期保留 participant，重连成功后重新同步房间状态并重建 PeerConnection
+- 监听 WebRTC `iceconnectionstatechange` / `connectionstatechange`，`connectionState = failed` 时尝试 `restartIce()`（当前未自动重建 PeerConnection）
+- WebSocket 断线后自动重连（指数退避 1s–10s，最大 10s）；服务端给予 15 秒宽限期保留 participant，重连成功后重新同步房间状态；非可重连关闭码（4001/4002/4003/4004/4005）停止重连
 - 如果重连失败或离开房间，按成员离开处理
+
+### 9.5 调试面板、音量监测与移动端体验
+
+- `RoomDebugPanel` / `roomDebugStore`：按 PeerConnection 展示连接状态、ICE candidate pair、RTT、FPS、收发带宽、丢包率、连接事件和错误，每 5 秒在浏览器空闲时更新（不参与 React 主渲染循环）。
+- `VolumeMeter`：通过共享 `AudioContext` + `AnalyserNode` 分析每个音视频流，5 级圆角矩形音量条（整体呈斜三角轮廓），默认淡灰、已到达级数绿色。
+- 移动端：视频框统一 `4:3`；点击放大进入全屏遮罩，主视频撑满，其他成员视频右侧悬浮排列并可向上收起/展开；底部即时消息使用 shadcn Drawer，展开高度不超过视口 `1/3` 并可滚动；遮罩内提供麦克风/摄像头悬浮控制条。打开遮罩时卸载原 `VideoGrid`，避免重复挂载 `<video>` 导致卡顿。
 
 ---
 
@@ -627,6 +637,8 @@ const iceServers = [
 
 | API | 方法 | 鉴权 | 用途 |
 | --- | --- | --- | --- |
+| `/api/rooms` | GET | Cookie 或 Bearer | 获取活跃房间列表 `{ rooms: RoomSummary[] }` |
+| `/api/rooms` | POST | Cookie 或 Bearer | 创建房间（请求体同 `room.create`），返回 `{ room }` 并初始化 DO |
 | `/api/rooms/:id/join` | POST | Cookie 或 Bearer | 验证密码、调用 DO 加入、返回房间/participant 信息 |
 | `/api/rooms/:id/ws` | GET Upgrade | Cookie 或 Bearer（握手阶段） | Worker 鉴权并转发到对应 `CallRoom` DO 的 WebSocket |
 | `/api/turn-credentials` | GET | Cookie 或 Bearer | 已有接口，返回 4 小时 TURN 凭据 |
@@ -639,7 +651,7 @@ const iceServers = [
 
 ---
 
-## 13. 页面与组件规划
+## 13. 页面与组件
 
 ```text
 src/pages/
@@ -647,22 +659,24 @@ src/pages/
 │   ├── index.astro          # /room 列表 + 创建入口（需登录）
 │   └── [id].astro           # /room/:id 独立房间页（需登录 + 密码校验）
 ├── api/
-│   └── rooms/
-│       └── [id]/
-│           ├── join.ts      # 加入 API（密码验证 + DO 加入）
-│           └── ws.ts        # 或在 src/worker.ts 处理 WS 升级
+│   ├── rooms/
+│   │   ├── index.ts         # GET / POST /api/rooms（列表 / 创建）
+│   │   └── [id]/
+│   │       └── join.ts      # 加入 API（密码验证 + DO 加入）
+│   └── turn-credentials.ts  # TURN 凭据
 src/components/room/
-├── RoomList.tsx             # 列表展示、刷新
-├── CreateRoomDialog.tsx     # 创建房间表单
-├── RoomClient.tsx           # 房间主客户端（join -> WS -> WebRTC）
-├── VideoGrid.tsx            # 本地/远端视频网格
-├── ChatPanel.tsx            # 文字聊天
-├── MemberList.tsx           # 成员、管理员标识、指定管理员、关闭房间
-├── PasswordGate.tsx         # 输入房间密码
-└── ShareRoomButton.tsx      # 复制房间链接（可带密码）
+├── RoomList.tsx             # 列表展示、创建表单、刷新
+├── RoomPage.tsx             # 房间主客户端（join -> WS -> WebRTC、聊天、成员、分享）
+├── VideoGrid.tsx            # 本地/远端视频网格、VideoSurface
+├── MobileRoomOverlay.tsx    # 移动端全屏放大遮罩、悬浮控制条、Drawer 聊天
+├── VolumeMeter.tsx          # 共享 AudioContext 的 5 级音量条
+├── RoomDebugPanel.tsx       # 调试面板
+├── useRoomMedia.ts          # 本地媒体、PeerConnection mesh、信令、质量策略
+├── useVideoLayout.ts        # 宽高比 / 移动端布局检测
+└── RoomAvatar.tsx           # 头像
 ```
 
-导航：在 `src/consts/nav.ts` 增加 `Room -> /room`。
+说明：`src/pages/api/rooms/[id]/ws` 由 `src/worker.ts` + `src/lib/room/ws-route.ts` 在 Astro 中间件/渲染之前拦截处理。导航在 `src/consts/nav.ts` 中注册 `Room -> /room`。
 
 ---
 
@@ -683,30 +697,40 @@ src/components/room/
 
 ---
 
-## 15. 文件规划
-
-预估涉及文件（最终以实现时项目约定为准）：
+## 15. 文件清单
 
 ```text
-docs/room/README.md
-docs/room/signaling-protocol.md
+docs/room/
+├── README.md
+├── signaling-protocol.md
+├── implementation-audit.md
+├── rust-client-integration.md
+└── protocol/
+    ├── README.md
+    └── v1/
+        ├── room-protocol.schema.json
+        └── fixtures/*.json
 
 migrations/room/0001_init.sql
 
 src/lib/room/
 ├── types.ts                 # DTO / 消息类型 / 房间状态类型
 ├── store.ts                 # D1 房间、参与者读写
+├── service.ts               # 创建房间校验、DO 初始化（Action 与 HTTP 共用）
 ├── password.ts              # 复用 @ebichu-cc/auth 的密码哈希封装
 ├── call-room.ts             # Durable Object 实现
-└── ws-auth.ts               # Worker WS 路由鉴权辅助（按需）
+├── ws-route.ts              # Worker WS 路由鉴权与转发
+├── media.ts                 # 媒体约束、ICE、stats 分析
+└── debug-store.ts           # 调试信息外部 store
 
 src/actions/room.ts
 src/actions/index.ts         # 注册 room actions
 
 src/pages/room/index.astro
 src/pages/room/[id].astro
+src/pages/api/rooms/index.ts        # GET / POST /api/rooms
 src/pages/api/rooms/[id]/join.ts
-src/pages/api/rooms/[id]/ws.ts   # 或由 src/worker.ts 拦截
+src/pages/api/turn-credentials.ts
 
 src/components/room/*
 src/consts/nav.ts
@@ -714,6 +738,11 @@ src/consts/nav.ts
 src/worker.ts                # 导出 CallRoom，处理 WS 升级路由
 wrangler.jsonc               # durable_objects / migrations 配置
 worker-configuration.d.ts    # 重新生成
+
+tests/room-schema.mjs            # 共享 Ajv schema 校验辅助
+tests/room-protocol.test.mjs     # 共享协议 schema + fixtures 契约测试
+tests/room-integration.test.mjs  # 真实 Worker/DO HTTP + WebSocket 集成契约测试
+.github/workflows/deploy.yml     # verify -> deploy
 ```
 
 ---
@@ -744,10 +773,12 @@ worker-configuration.d.ts    # 重新生成
 
 ### Phase D：加固与测试
 
-1. 消息大小/频率限制、异常处理和错误提示
-2. 自动化/手工多客户端测试
-3. Free/Paid 计划下的 DO 与 WebSocket 行为验证
-4. 文档更新
+1. 消息大小/频率限制、异常处理和错误提示（已实现）
+2. 共享协议 JSON Schema + fixtures 契约测试（`tests/room-protocol.test.mjs`）
+3. 真实 Worker/DO 集成契约测试（`tests/room-integration.test.mjs`，`wrangler dev --local` 启动构建产物，HTTP 与 WebSocket 响应逐条校验 schema 并断言业务语义）
+4. 多客户端验证（人工测试为主；CI 覆盖协议契约、集成契约与构建，浏览器端真实 WebRTC 连通性待补）
+5. GitHub Actions 部署：先 verify，再 deploy（需要 `CLOUDFLARE_API_TOKEN` secret）
+6. 文档更新：已补充实现核对、Rust 接入方案、协议 schema 及近期媒体/移动端/调试能力
 
 ---
 
