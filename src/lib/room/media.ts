@@ -50,7 +50,9 @@ function isMobileDevice(): boolean {
 }
 
 export function detectVideoCaptureAspectRatio(): VideoAspectRatioKey {
-  if (!isMobileDevice() || typeof window === "undefined") return "4:3";
+  if (typeof window === "undefined" || !isMobileDevice()) return "4:3";
+  const portrait = window.matchMedia?.("(orientation: portrait)").matches;
+  if (typeof portrait === "boolean") return portrait ? "9:16" : "16:9";
   return window.innerHeight >= window.innerWidth ? "9:16" : "16:9";
 }
 
@@ -69,12 +71,14 @@ export interface AcquiredLocalMedia {
 
 function buildVideoConstraints(
   aspectRatio: VideoAspectRatioKey,
+  exactAspect = false,
 ): MediaTrackConstraints {
   const { width, height } = getVideoCaptureDimensions("720p", aspectRatio);
+  const ratio = VIDEO_ASPECT_RATIOS[aspectRatio];
   return {
     width: { ideal: width },
     height: { ideal: height },
-    aspectRatio: { ideal: VIDEO_ASPECT_RATIOS[aspectRatio] },
+    aspectRatio: exactAspect ? { exact: ratio } : { ideal: ratio },
     frameRate: { ideal: 24, max: 30 },
   };
 }
@@ -96,10 +100,18 @@ export async function acquireLocalMedia(
   }
 
   try {
-    const stream = await navigator.mediaDevices.getUserMedia({
-      video: buildVideoConstraints(aspectRatio),
-      audio: DEFAULT_AUDIO_CONSTRAINTS,
-    });
+    let stream: MediaStream;
+    try {
+      stream = await navigator.mediaDevices.getUserMedia({
+        video: buildVideoConstraints(aspectRatio, true),
+        audio: DEFAULT_AUDIO_CONSTRAINTS,
+      });
+    } catch {
+      stream = await navigator.mediaDevices.getUserMedia({
+        video: buildVideoConstraints(aspectRatio),
+        audio: DEFAULT_AUDIO_CONSTRAINTS,
+      });
+    }
     return { stream, error: null };
   } catch (videoError) {
     const name =
@@ -179,17 +191,27 @@ export async function applyLocalVideoConstraints(
   frameRate = 24,
 ): Promise<void> {
   const { width, height } = getVideoCaptureDimensions(resolution, aspectRatio);
+  const ratio = VIDEO_ASPECT_RATIOS[aspectRatio];
   for (const track of stream.getVideoTracks()) {
     if (track.readyState !== "live") continue;
     try {
       await track.applyConstraints({
         width: { ideal: width },
         height: { ideal: height },
-        aspectRatio: { ideal: VIDEO_ASPECT_RATIOS[aspectRatio] },
+        aspectRatio: { exact: ratio },
         frameRate: { ideal: frameRate, max: 30 },
       });
-    } catch (error) {
-      console.warn("Failed to apply video constraints", error);
+    } catch {
+      try {
+        await track.applyConstraints({
+          width: { ideal: width },
+          height: { ideal: height },
+          aspectRatio: { ideal: ratio },
+          frameRate: { ideal: frameRate, max: 30 },
+        });
+      } catch (error) {
+        console.warn("Failed to apply video constraints", error);
+      }
     }
   }
 }

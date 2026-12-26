@@ -1422,6 +1422,12 @@ export function RoomPage({
                 selfUserId={membership.userId}
                 chatConnected={socketStatus === "connected"}
                 onSendChat={sendChatText}
+                localMicOn={media.localMicOn}
+                localCameraOn={media.localCameraOn}
+                hasLocalAudioTrack={hasLocalAudioTrack}
+                hasLocalVideoTrack={hasLocalVideoTrack}
+                onToggleMic={media.toggleMic}
+                onToggleCamera={media.toggleCamera}
               />
             ) : null}
           </>

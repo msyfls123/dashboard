@@ -941,6 +941,7 @@ export function useRoomMedia({
     setMediaError(null);
 
     try {
+      captureAspectRef.current = detectVideoCaptureAspectRatio();
       const result = await acquireLocalMedia(captureAspectRef.current);
       if (!activeRef.current) {
         result.stream?.getTracks().forEach((track) => track.stop());

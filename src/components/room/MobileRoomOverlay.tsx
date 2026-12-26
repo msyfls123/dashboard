@@ -1,11 +1,19 @@
-import { Minimize2, Send } from "lucide-react";
+import {
+  ChevronDown,
+  ChevronUp,
+  Mic,
+  MicOff,
+  Minimize2,
+  Send,
+  Video,
+  VideoOff,
+} from "lucide-react";
 import {
   useCallback,
   useEffect,
   useRef,
   useState,
   type FormEvent,
-  type ReactNode,
 } from "react";
 
 import { RoomAvatar } from "@/components/room/RoomAvatar";
@@ -18,7 +26,6 @@ import {
   DrawerTrigger,
 } from "@/components/ui/drawer";
 import {
-  VIDEO_ASPECT_RATIOS,
   videoAspectRatioCss,
   type VideoAspectRatioKey,
 } from "@/lib/room/media";
@@ -34,6 +41,12 @@ interface MobileRoomOverlayProps {
   selfUserId: string;
   chatConnected: boolean;
   onSendChat: (text: string) => boolean;
+  localMicOn: boolean;
+  localCameraOn: boolean;
+  hasLocalAudioTrack: boolean;
+  hasLocalVideoTrack: boolean;
+  onToggleMic: () => void;
+  onToggleCamera: () => void;
 }
 
 const TIME_FORMATTER = new Intl.DateTimeFormat("zh-CN", {
@@ -56,81 +69,11 @@ function tileHasVideo(tile: VideoTileData): boolean {
   return Boolean(tile.stream) && hasLiveTrack && tile.cameraOn && !tile.videoHidden;
 }
 
-function FittedVideoFrame({
-  aspectRatio,
-  children,
-}: {
-  aspectRatio: VideoAspectRatioKey;
-  children: ReactNode;
-}) {
-  const containerRef = useRef<HTMLDivElement | null>(null);
-  const [size, setSize] = useState<{ width: number; height: number } | null>(
-    null,
-  );
-
-  useEffect(() => {
-    const element = containerRef.current;
-    if (!element) return;
-    const measure = () => {
-      const containerWidth = element.clientWidth;
-      const containerHeight = element.clientHeight;
-      if (!containerWidth || !containerHeight) return;
-      const ratio = VIDEO_ASPECT_RATIOS[aspectRatio];
-      let width = containerWidth;
-      let height = containerWidth / ratio;
-      if (height > containerHeight) {
-        height = containerHeight;
-        width = containerHeight * ratio;
-      }
-      const nextWidth = Math.round(width);
-      const nextHeight = Math.round(height);
-      setSize((previous) =>
-        previous &&
-        Math.abs(previous.width - nextWidth) <= 1 &&
-        Math.abs(previous.height - nextHeight) <= 1
-          ? previous
-          : { width: nextWidth, height: nextHeight },
-      );
-    };
-    measure();
-    const observer =
-      typeof ResizeObserver !== "undefined"
-        ? new ResizeObserver(measure)
-        : null;
-    observer?.observe(element);
-    window.addEventListener("resize", measure);
-    return () => {
-      observer?.disconnect();
-      window.removeEventListener("resize", measure);
-    };
-  }, [aspectRatio]);
-
-  return (
-    <div
-      ref={containerRef}
-      className="flex h-full w-full items-center justify-center overflow-hidden"
-    >
-      <div
-        className="relative shrink-0 overflow-hidden rounded-lg bg-black"
-        style={
-          size
-            ? { width: size.width, height: size.height }
-            : { width: "100%", aspectRatio: videoAspectRatioCss(aspectRatio) }
-        }
-      >
-        {children}
-      </div>
-    </div>
-  );
-}
-
 function OverlayMainVideo({
   tile,
-  aspectRatio,
   onClose,
 }: {
   tile: VideoTileData;
-  aspectRatio: VideoAspectRatioKey;
   onClose: () => void;
 }) {
   const showVideo = tileHasVideo(tile);
@@ -140,39 +83,37 @@ function OverlayMainVideo({
   else if (tile.stream) placeholderText = "连接中...";
 
   return (
-    <div className="relative flex h-full w-full items-center justify-center">
-      <FittedVideoFrame aspectRatio={aspectRatio}>
-        {tile.stream ? (
-          <div className={`absolute inset-0 ${showVideo ? "" : "invisible"}`}>
-            <VideoSurface
-              stream={tile.stream}
-              muted={tile.isLocal || tile.muted}
-              mirrored
-            />
-          </div>
-        ) : null}
-        {!showVideo ? (
-          <div className="absolute inset-0 flex flex-col items-center justify-center gap-2 bg-linear-to-br from-neutral-800 to-neutral-950 px-4 text-center">
-            <RoomAvatar email={tile.email} className="size-16 text-xl" />
-            <div className="max-w-full truncate text-sm font-medium">
-              {tile.isLocal ? "我" : tile.email}
-            </div>
-            <div className="text-xs text-white/60">{placeholderText}</div>
-          </div>
-        ) : null}
-        <div className="pointer-events-none absolute inset-x-0 bottom-0 bg-linear-to-t from-black/75 via-black/30 to-transparent px-3 pt-8 pb-2">
-          <div className="flex min-w-0 items-center gap-1.5 text-xs">
-            <span className="truncate font-medium">
-              {tile.isLocal ? "我" : tile.email}
-            </span>
-            {tile.isLocal ? (
-              <span className="shrink-0 rounded bg-white/15 px-1.5 py-0.5 text-[10px] text-white/80">
-                本地
-              </span>
-            ) : null}
-          </div>
+    <div className="relative h-full w-full overflow-hidden bg-black">
+      {tile.stream ? (
+        <div className={`absolute inset-0 ${showVideo ? "" : "invisible"}`}>
+          <VideoSurface
+            stream={tile.stream}
+            muted={tile.isLocal || tile.muted}
+            mirrored
+          />
         </div>
-      </FittedVideoFrame>
+      ) : null}
+      {!showVideo ? (
+        <div className="absolute inset-0 flex flex-col items-center justify-center gap-2 bg-linear-to-br from-neutral-800 to-neutral-950 px-4 text-center">
+          <RoomAvatar email={tile.email} className="size-16 text-xl" />
+          <div className="max-w-full truncate text-sm font-medium">
+            {tile.isLocal ? "我" : tile.email}
+          </div>
+          <div className="text-xs text-white/60">{placeholderText}</div>
+        </div>
+      ) : null}
+      <div className="pointer-events-none absolute inset-x-0 bottom-0 bg-linear-to-t from-black/75 via-black/30 to-transparent px-3 pt-8 pb-2">
+        <div className="flex min-w-0 items-center gap-1.5 text-xs">
+          <span className="truncate font-medium">
+            {tile.isLocal ? "我" : tile.email}
+          </span>
+          {tile.isLocal ? (
+            <span className="shrink-0 rounded bg-white/15 px-1.5 py-0.5 text-[10px] text-white/80">
+              本地
+            </span>
+          ) : null}
+        </div>
+      </div>
 
       <button
         type="button"
@@ -222,6 +163,59 @@ function OverlaySideTile({
         {tile.isLocal ? "我" : tile.email}
       </span>
     </button>
+  );
+}
+
+function OverlayMediaBar({
+  micOn,
+  cameraOn,
+  hasAudioTrack,
+  hasVideoTrack,
+  onToggleMic,
+  onToggleCamera,
+}: {
+  micOn: boolean;
+  cameraOn: boolean;
+  hasAudioTrack: boolean;
+  hasVideoTrack: boolean;
+  onToggleMic: () => void;
+  onToggleCamera: () => void;
+}) {
+  return (
+    <div className="absolute bottom-3 left-1/2 z-10 flex -translate-x-1/2 items-center gap-2 rounded-full border border-white/15 bg-black/55 px-2 py-1.5 shadow-lg backdrop-blur-md">
+      <button
+        type="button"
+        onClick={onToggleMic}
+        disabled={!hasAudioTrack}
+        aria-label={micOn ? "静音" : "取消静音"}
+        title={micOn ? "静音" : "取消静音"}
+        className={`inline-flex size-10 items-center justify-center rounded-full border text-white transition-colors disabled:opacity-40 ${
+          micOn
+            ? "border-white/20 bg-white/10 hover:bg-white/20"
+            : "border-red-400/40 bg-red-500/80 hover:bg-red-500"
+        }`}
+      >
+        {micOn ? <Mic className="size-5" /> : <MicOff className="size-5" />}
+      </button>
+      <button
+        type="button"
+        onClick={onToggleCamera}
+        disabled={!hasVideoTrack}
+        aria-label={cameraOn ? "关闭摄像头" : "开启摄像头"}
+        title={cameraOn ? "关闭摄像头" : "开启摄像头"}
+        className={`inline-flex size-10 items-center justify-center rounded-full border text-white transition-colors disabled:opacity-40 ${
+          cameraOn
+            ? "border-white/20 bg-white/10 hover:bg-white/20"
+            : "border-red-400/40 bg-red-500/80 hover:bg-red-500"
+        }`}
+      >
+        {cameraOn ? (
+          <Video className="size-5" />
+        ) : (
+          <VideoOff className="size-5" />
+        )}
+      </button>
+    </div>
   );
 }
 
@@ -359,7 +353,14 @@ export function MobileRoomOverlay({
   selfUserId,
   chatConnected,
   onSendChat,
+  localMicOn,
+  localCameraOn,
+  hasLocalAudioTrack,
+  hasLocalVideoTrack,
+  onToggleMic,
+  onToggleCamera,
 }: MobileRoomOverlayProps) {
+  const [sideExpanded, setSideExpanded] = useState(true);
   const spotlightTile = tiles.find((tile) => tile.userId === spotlightUserId);
   const otherTiles = tiles.filter((tile) => tile.userId !== spotlightUserId);
 
@@ -386,26 +387,48 @@ export function MobileRoomOverlay({
       className="fixed inset-0 z-50 flex h-dvh w-screen flex-col bg-black text-white"
     >
       <div className="relative flex min-h-0 flex-1 overflow-hidden">
-        <div className="min-w-0 flex-1 p-2">
-          <OverlayMainVideo
-            tile={spotlightTile}
-            aspectRatio={aspectRatio}
-            onClose={onClose}
-          />
+        <div className="min-w-0 flex-1">
+          <OverlayMainVideo tile={spotlightTile} onClose={onClose} />
         </div>
 
         {otherTiles.length > 0 ? (
-          <div className="absolute inset-y-2 right-2 flex w-20 flex-col gap-2 overflow-y-auto overscroll-contain pr-0.5">
-            {otherTiles.map((tile) => (
-              <OverlaySideTile
-                key={tile.userId}
-                tile={tile}
-                aspectRatio={aspectRatio}
-                onSelect={() => onSpotlight(tile.userId)}
-              />
-            ))}
+          <div className="pointer-events-none absolute inset-y-2 right-2 flex w-20 flex-col items-center gap-2">
+            <button
+              type="button"
+              onClick={() => setSideExpanded((previous) => !previous)}
+              aria-expanded={sideExpanded}
+              aria-label={sideExpanded ? "收起其他视频" : "展开其他视频"}
+              className="pointer-events-auto inline-flex size-7 shrink-0 items-center justify-center rounded-md border border-white/20 bg-black/50 text-white shadow-sm backdrop-blur transition-colors hover:bg-black/70"
+            >
+              {sideExpanded ? (
+                <ChevronUp className="size-4" />
+              ) : (
+                <ChevronDown className="size-4" />
+              )}
+            </button>
+            {sideExpanded ? (
+              <div className="pointer-events-auto flex min-h-0 w-full flex-1 flex-col gap-2 overflow-y-auto overscroll-contain pr-0.5">
+                {otherTiles.map((tile) => (
+                  <OverlaySideTile
+                    key={tile.userId}
+                    tile={tile}
+                    aspectRatio={aspectRatio}
+                    onSelect={() => onSpotlight(tile.userId)}
+                  />
+                ))}
+              </div>
+            ) : null}
           </div>
         ) : null}
+
+        <OverlayMediaBar
+          micOn={localMicOn}
+          cameraOn={localCameraOn}
+          hasAudioTrack={hasLocalAudioTrack}
+          hasVideoTrack={hasLocalVideoTrack}
+          onToggleMic={onToggleMic}
+          onToggleCamera={onToggleCamera}
+        />
       </div>
 
       <MobileChatDrawer
