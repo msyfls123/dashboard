@@ -17,10 +17,8 @@ import {
   VideoOff,
 } from "lucide-react";
 import {
-  memo,
   useCallback,
   useEffect,
-  useMemo,
   useRef,
   useState,
   type FormEvent,
@@ -29,12 +27,8 @@ import {
 import type { NavLink } from "@/components/AppSidebar";
 import { DashboardShell } from "@/components/DashboardShell";
 import { RoomAvatar } from "@/components/room/RoomAvatar";
-import { RoomDebugPanel } from "@/components/room/RoomDebugPanel";
 import { VideoGrid, type VideoTileData } from "@/components/room/VideoGrid";
-import {
-  useRoomMedia,
-  type RoomDebugInfo,
-} from "@/components/room/useRoomMedia";
+import { useRoomMedia } from "@/components/room/useRoomMedia";
 import { Button, buttonVariants } from "@/components/ui/button";
 import { Input } from "@/components/ui/input";
 import {
@@ -57,7 +51,6 @@ interface RoomPageProps {
   requiresPassword: boolean;
   initialPassword: string | null;
   passwordError: string | null;
-  debugEnabled: boolean;
 }
 
 type ParticipantView = RoomParticipant & { online?: boolean };
@@ -69,37 +62,31 @@ type SocketStatus =
   | "reconnecting"
   | "closed";
 
-type BottomTab = "manage" | "members" | "debug";
-
-const GMT8_FORMATTER = new Intl.DateTimeFormat("zh-CN", {
-  timeZone: "Asia/Shanghai",
-  year: "numeric",
-  month: "2-digit",
-  day: "2-digit",
-  hour: "2-digit",
-  minute: "2-digit",
-  hour12: false,
-});
-
-const TIME_GMT8_FORMATTER = new Intl.DateTimeFormat("zh-CN", {
-  timeZone: "Asia/Shanghai",
-  hour: "2-digit",
-  minute: "2-digit",
-  hour12: false,
-});
-
-const AUDIO_LEVELS_STORAGE_KEY = "room:audio-levels";
+type BottomTab = "manage" | "members";
 
 function formatGmt8(iso: string): string {
   const date = new Date(iso);
   if (Number.isNaN(date.getTime())) return iso;
-  return GMT8_FORMATTER.format(date);
+  return new Intl.DateTimeFormat("zh-CN", {
+    timeZone: "Asia/Shanghai",
+    year: "numeric",
+    month: "2-digit",
+    day: "2-digit",
+    hour: "2-digit",
+    minute: "2-digit",
+    hour12: false,
+  }).format(date);
 }
 
 function formatTimeGmt8(iso: string): string {
   const date = new Date(iso);
   if (Number.isNaN(date.getTime())) return iso;
-  return TIME_GMT8_FORMATTER.format(date);
+  return new Intl.DateTimeFormat("zh-CN", {
+    timeZone: "Asia/Shanghai",
+    hour: "2-digit",
+    minute: "2-digit",
+    hour12: false,
+  }).format(date);
 }
 
 function closedReasonLabel(reason: string | null): string {
@@ -142,692 +129,17 @@ function BackToList() {
   );
 }
 
-interface ChatMessagesProps {
-  messages: ChatMessage[];
-  selfUserId: string;
-}
-
-const ChatMessages = memo(function ChatMessages({
-  messages,
-  selfUserId,
-}: ChatMessagesProps) {
-  if (messages.length === 0) {
-    return (
-      <p className="text-sm text-muted-foreground">还没有消息，打个招呼吧。</p>
-    );
-  }
-  return (
-    <ul className="space-y-3">
-      {messages.map((message) => {
-        const mine = message.fromUserId === selfUserId;
-        return (
-          <li
-            key={message.id}
-            className={`flex flex-col gap-1 ${
-              mine ? "items-end" : "items-start"
-            }`}
-          >
-            <div className="flex items-center gap-2 text-xs text-muted-foreground">
-              <span>{mine ? "我" : message.fromEmail}</span>
-              <span>{formatTimeGmt8(message.sentAt)}</span>
-            </div>
-            <div
-              className={`max-w-[85%] rounded-lg px-3 py-2 text-sm wrap-break-word whitespace-pre-wrap ${
-                mine
-                  ? "bg-primary text-primary-foreground"
-                  : "border bg-background"
-              }`}
-            >
-              {message.text}
-            </div>
-          </li>
-        );
-      })}
-    </ul>
-  );
-});
-
-interface ChatPanelProps {
-  messages: ChatMessage[];
-  selfUserId: string;
-  connected: boolean;
-  onSend: (text: string) => boolean;
-}
-
-const ChatPanel = memo(function ChatPanel({
-  messages,
-  selfUserId,
-  connected,
-  onSend,
-}: ChatPanelProps) {
-  const [chatText, setChatText] = useState("");
-  const messageEndRef = useRef<HTMLDivElement | null>(null);
-
-  useEffect(() => {
-    messageEndRef.current?.scrollIntoView({ block: "end" });
-  }, [messages.length]);
-
-  const handleSubmit = (event: FormEvent<HTMLFormElement>) => {
-    event.preventDefault();
-    if (onSend(chatText)) {
-      setChatText("");
-    }
-  };
-
-  return (
-    <div className="flex flex-col rounded-xl border bg-background p-4 shadow-sm xl:sticky xl:top-4">
-      <div className="flex items-center gap-2">
-        <MessageSquare className="size-4 text-muted-foreground" />
-        <h2 className="text-lg font-semibold">文字聊天</h2>
-      </div>
-      <p className="mt-1 text-xs text-muted-foreground">
-        聊天记录仅保存在房间内存中，房间关闭或服务重启后会消失。
-      </p>
-
-      <div className="mt-3 h-96 overflow-y-auto rounded-lg border bg-muted/20 p-3 xl:h-120">
-        <ChatMessages messages={messages} selfUserId={selfUserId} />
-        <div ref={messageEndRef} />
-      </div>
-
-      <form onSubmit={handleSubmit} className="mt-3 flex items-end gap-2">
-        <Input
-          value={chatText}
-          onChange={(event) => setChatText(event.target.value)}
-          maxLength={2000}
-          placeholder={
-            connected ? "输入消息..." : "正在连接聊天服务..."
-          }
-          disabled={!connected}
-        />
-        <Button
-          type="submit"
-          disabled={!connected || chatText.trim() === ""}
-        >
-          <Send />
-          发送
-        </Button>
-      </form>
-    </div>
-  );
-});
-
-interface JoinPasswordFormProps {
-  joining: boolean;
-  passwordError: string | null;
-  onSubmit: (password: string) => void;
-}
-
-const JoinPasswordForm = memo(function JoinPasswordForm({
-  joining,
-  passwordError,
-  onSubmit,
-}: JoinPasswordFormProps) {
-  const [password, setPassword] = useState("");
-
-  return (
-    <form
-      onSubmit={(event) => {
-        event.preventDefault();
-        onSubmit(password);
-      }}
-      className="rounded-xl border bg-background p-5 shadow-sm"
-    >
-      <div className="flex items-center gap-2">
-        <Lock className="size-4 text-muted-foreground" />
-        <h2 className="text-lg font-semibold">需要房间密码</h2>
-      </div>
-      <p className="mt-1 text-xs text-muted-foreground">
-        输入密码后即可加入房间；分享链接可携带该密码。
-      </p>
-      <div className="mt-4 flex flex-col gap-3 sm:flex-row sm:items-end">
-        <label className="flex flex-1 flex-col gap-1.5">
-          <span className="text-xs font-semibold text-muted-foreground">
-            房间密码
-          </span>
-          <Input
-            type="password"
-            autoComplete="off"
-            value={password}
-            onChange={(event) => setPassword(event.target.value)}
-            placeholder="请输入房间密码"
-            disabled={joining}
-            aria-invalid={passwordError ? true : undefined}
-          />
-        </label>
-        <Button type="submit" disabled={joining}>
-          {joining ? (
-            <>
-              <Loader2 className="animate-spin" />
-              验证中...
-            </>
-          ) : (
-            "验证并加入"
-          )}
-        </Button>
-      </div>
-      {passwordError ? (
-        <p className="mt-2 text-xs text-destructive">{passwordError}</p>
-      ) : null}
-    </form>
-  );
-});
-
-interface ManageTabProps {
-  room: RoomSummary;
-  isAdmin: boolean;
-  initialPassword: string | null;
-  debugEnabled: boolean;
-  audioLevelsEnabled: boolean;
-  onAudioLevelsChange: (enabled: boolean) => void;
-  onPasswordChanged: (password: string) => void;
-  onRoomUpdated: (room: RoomSummary) => void;
-  onNotice: (message: string | null) => void;
-  onError: (message: string | null) => void;
-  onLeave: () => void;
-  onCloseRoom: () => void;
-}
-
-const ManageTab = memo(function ManageTab({
-  room,
-  isAdmin,
-  initialPassword,
-  debugEnabled,
-  audioLevelsEnabled,
-  onAudioLevelsChange,
-  onPasswordChanged,
-  onRoomUpdated,
-  onNotice,
-  onError,
-  onLeave,
-  onCloseRoom,
-}: ManageTabProps) {
-  const [password, setPassword] = useState(initialPassword ?? "");
-  const [newPassword, setNewPassword] = useState("");
-  const [resettingPassword, setResettingPassword] = useState(false);
-
-  useEffect(() => {
-    if (initialPassword) setPassword(initialPassword);
-  }, [initialPassword]);
-
-  const shareParams: string[] = [];
-  if (room.hasPassword && password !== "") {
-    shareParams.push(
-      `password=${encodeURIComponent("•".repeat(Math.min(password.length, 12)))}`,
-    );
-  }
-  if (debugEnabled) {
-    shareParams.push("debug=1");
-  }
-  const sharePath = `/room/${encodeURIComponent(room.id)}${
-    shareParams.length > 0 ? `?${shareParams.join("&")}` : ""
-  }`;
-
-  const handleCopyShareLink = async () => {
-    onNotice(null);
-    onError(null);
-    const url = new URL(
-      `/room/${encodeURIComponent(room.id)}`,
-      window.location.origin,
-    );
-    const includePassword = room.hasPassword && password !== "";
-    if (includePassword) {
-      url.searchParams.set("password", password);
-    }
-    if (debugEnabled) {
-      url.searchParams.set("debug", "1");
-    }
-    const link = url.toString();
-    try {
-      await navigator.clipboard.writeText(link);
-      onNotice(
-        includePassword
-          ? "已复制含密码的分享链接，请只分享给可信成员"
-          : "已复制分享链接",
-      );
-    } catch {
-      window.prompt("复制分享链接", link);
-    }
-  };
-
-  const handleResetPassword = async (event: FormEvent<HTMLFormElement>) => {
-    event.preventDefault();
-    const nextPassword = newPassword;
-    if (nextPassword !== "") {
-      if (
-        nextPassword.length < ROOM_LIMITS.passwordMin ||
-        nextPassword.length > ROOM_LIMITS.passwordMax
-      ) {
-        onError(
-          `房间密码长度需为 ${ROOM_LIMITS.passwordMin}–${ROOM_LIMITS.passwordMax} 个字符`,
-        );
-        return;
-      }
-    }
-
-    setResettingPassword(true);
-    onError(null);
-    onNotice(null);
-    try {
-      const result = await actions.room.resetPassword({
-        roomId: room.id,
-        password: nextPassword === "" ? null : nextPassword,
-      });
-      if (result.error) {
-        onError(result.error.message);
-        return;
-      }
-      onRoomUpdated(result.data.room);
-      setNewPassword("");
-      onPasswordChanged(nextPassword);
-      if (nextPassword === "") {
-        setPassword("");
-        onNotice("已移除房间密码");
-      } else {
-        setPassword(nextPassword);
-        onNotice("房间密码已更新，分享链接将使用新密码");
-      }
-    } catch (resetError) {
-      onError(
-        resetError instanceof Error
-          ? resetError.message
-          : "重置房间密码失败，请重试",
-      );
-    } finally {
-      setResettingPassword(false);
-    }
-  };
-
-  return (
-    <div className="space-y-5">
-      <div>
-        <div className="flex flex-wrap items-center justify-between gap-3">
-          <div>
-            <h2 className="text-lg font-semibold">分享房间</h2>
-            <p className="mt-1 text-xs text-muted-foreground">
-              已加入的成员可以复制链接邀请其他人。
-            </p>
-          </div>
-          <Button
-            type="button"
-            variant="outline"
-            size="sm"
-            onClick={() => void handleCopyShareLink()}
-          >
-            <Copy />
-            复制分享链接
-          </Button>
-        </div>
-
-        <div className="mt-3 rounded-lg border bg-muted/30 px-3 py-2 font-mono text-xs break-all text-muted-foreground">
-          {sharePath}
-        </div>
-
-        {room.hasPassword ? (
-          <div className="mt-3">
-            <label className="flex flex-col gap-1.5">
-              <span className="text-xs font-semibold text-muted-foreground">
-                分享密码
-              </span>
-              <Input
-                type="password"
-                autoComplete="off"
-                value={password}
-                onChange={(event) => setPassword(event.target.value)}
-                placeholder="输入房间密码后可生成带密码的分享链接"
-              />
-            </label>
-            <p className="mt-2 text-xs text-amber-700">
-              带密码的链接会包含房间密码，请只分享给可信成员。
-            </p>
-          </div>
-        ) : null}
-      </div>
-
-      {isAdmin ? (
-        <form onSubmit={handleResetPassword} className="border-t pt-4">
-          <h3 className="text-sm font-semibold">管理员设置 · 重置密码</h3>
-          <p className="mt-1 text-xs text-muted-foreground">
-            忘记原密码时可以设置新密码或移除密码；留空表示移除密码。
-          </p>
-          <div className="mt-3 flex flex-col gap-3 sm:flex-row sm:items-end">
-            <label className="flex flex-1 flex-col gap-1.5">
-              <span className="text-xs font-semibold text-muted-foreground">
-                新密码（{ROOM_LIMITS.passwordMin}–{ROOM_LIMITS.passwordMax} 位）
-              </span>
-              <Input
-                type="password"
-                autoComplete="new-password"
-                value={newPassword}
-                onChange={(event) => setNewPassword(event.target.value)}
-                maxLength={ROOM_LIMITS.passwordMax}
-                placeholder="留空表示移除房间密码"
-                disabled={resettingPassword}
-              />
-            </label>
-            <Button type="submit" disabled={resettingPassword}>
-              {resettingPassword ? (
-                <>
-                  <Loader2 className="animate-spin" />
-                  保存中...
-                </>
-              ) : (
-                "更新密码"
-              )}
-            </Button>
-          </div>
-        </form>
-      ) : null}
-
-      <div className="flex flex-wrap items-center justify-between gap-3 border-t pt-4">
-        <div>
-          <h3 className="text-sm font-semibold">语音活动显示</h3>
-          <p className="mt-1 text-xs text-muted-foreground">
-            关闭后不再分析或显示任何人的音量指示（不影响音频通话）。
-          </p>
-        </div>
-        <label className="inline-flex cursor-pointer items-center gap-2 text-sm">
-          <input
-            type="checkbox"
-            className="size-4 accent-primary"
-            checked={audioLevelsEnabled}
-            onChange={(event) => onAudioLevelsChange(event.target.checked)}
-          />
-          显示音量
-        </label>
-      </div>
-
-      <div className="flex flex-wrap items-center gap-2 border-t pt-4">
-        <Button type="button" variant="outline" size="sm" onClick={onLeave}>
-          <LogOut />
-          离开房间
-        </Button>
-        {isAdmin ? (
-          <Button
-            type="button"
-            variant="destructive"
-            size="sm"
-            onClick={onCloseRoom}
-          >
-            <Power />
-            关闭房间
-          </Button>
-        ) : null}
-      </div>
-    </div>
-  );
-});
-
-interface MembersTabProps {
-  participants: ParticipantView[];
-  membershipUserId: string;
-  isAdmin: boolean;
-  socketStatus: SocketStatus;
-  joining: boolean;
-  onRefresh: () => void;
-  onSetAdmin: (userId: string) => void;
-}
-
-const MembersTab = memo(function MembersTab({
-  participants,
-  membershipUserId,
-  isAdmin,
-  socketStatus,
-  joining,
-  onRefresh,
-  onSetAdmin,
-}: MembersTabProps) {
-  return (
-    <div>
-      <div className="flex items-center justify-between gap-4">
-        <div>
-          <h2 className="text-lg font-semibold">房间成员</h2>
-          <p className="mt-1 text-xs text-muted-foreground">
-            共 {participants.length} 人（按进入顺序排序）
-          </p>
-        </div>
-        <Button
-          type="button"
-          variant="outline"
-          size="sm"
-          onClick={onRefresh}
-          disabled={joining}
-        >
-          <RefreshCw className={joining ? "animate-spin" : undefined} />
-          刷新
-        </Button>
-      </div>
-
-      <ul className="mt-4 divide-y rounded-lg border">
-        {participants.map((participant) => {
-          const isMe = participant.userId === membershipUserId;
-          const online = participant.online === true;
-          return (
-            <li
-              key={participant.userId}
-              className="flex flex-wrap items-center justify-between gap-3 px-4 py-3"
-            >
-              <div className="flex min-w-0 items-center gap-3">
-                <div className="relative shrink-0">
-                  <RoomAvatar email={participant.email} className="size-8" />
-                  <span
-                    title={online ? "在线" : "离线"}
-                    className={`absolute -right-0.5 -bottom-0.5 size-2.5 rounded-full ring-2 ring-background ${
-                      online ? "bg-emerald-500" : "bg-muted-foreground/30"
-                    }`}
-                  />
-                </div>
-                <div className="min-w-0">
-                  <div className="flex flex-wrap items-center gap-2">
-                    <span className="truncate text-sm font-medium">
-                      {participant.email}
-                    </span>
-                    {isMe ? (
-                      <span className="rounded-full border px-2 py-0.5 text-xs text-muted-foreground">
-                        我
-                      </span>
-                    ) : null}
-                    {participant.role === "admin" ? (
-                      <span className="inline-flex items-center gap-1 rounded-full border border-amber-200 bg-amber-50 px-2 py-0.5 text-xs text-amber-800">
-                        <Crown className="size-3" />
-                        管理员
-                      </span>
-                    ) : null}
-                  </div>
-                  <div className="mt-0.5 text-xs text-muted-foreground">
-                    {online ? "在线" : "离线"} · 第 {participant.joinOrder} 位
-                    · 加入于 {formatGmt8(participant.joinedAt)}
-                  </div>
-                </div>
-              </div>
-
-              {isAdmin && !isMe ? (
-                <Button
-                  type="button"
-                  variant="outline"
-                  size="xs"
-                  onClick={() => onSetAdmin(participant.userId)}
-                  disabled={socketStatus !== "connected"}
-                >
-                  <Crown />
-                  设为管理员
-                </Button>
-              ) : null}
-            </li>
-          );
-        })}
-      </ul>
-    </div>
-  );
-});
-
-interface RoomTabsProps {
-  debugEnabled: boolean;
-  onDebugActiveChange: (active: boolean) => void;
-  room: RoomSummary;
-  isAdmin: boolean;
-  joinPassword: string | null;
-  onPasswordChanged: (password: string) => void;
-  onRoomUpdated: (room: RoomSummary) => void;
-  onNotice: (message: string | null) => void;
-  onError: (message: string | null) => void;
-  onLeave: () => void;
-  onCloseRoom: () => void;
-  participants: ParticipantView[];
-  membershipUserId: string;
-  socketStatus: SocketStatus;
-  joining: boolean;
-  onRefreshMembers: () => void;
-  onSetAdmin: (userId: string) => void;
-  subscribeDebugInfo: (listener: () => void) => () => void;
-  getDebugInfo: () => RoomDebugInfo;
-  mediaError: string | null;
-  generalError: string | null;
-  audioLevelsEnabled: boolean;
-  onAudioLevelsChange: (enabled: boolean) => void;
-}
-
-const RoomTabs = memo(function RoomTabs({
-  debugEnabled,
-  onDebugActiveChange,
-  room,
-  isAdmin,
-  joinPassword,
-  onPasswordChanged,
-  onRoomUpdated,
-  onNotice,
-  onError,
-  onLeave,
-  onCloseRoom,
-  participants,
-  membershipUserId,
-  socketStatus,
-  joining,
-  onRefreshMembers,
-  onSetAdmin,
-  subscribeDebugInfo,
-  getDebugInfo,
-  mediaError,
-  generalError,
-  audioLevelsEnabled,
-  onAudioLevelsChange,
-}: RoomTabsProps) {
-  const [bottomTab, setBottomTab] = useState<BottomTab>("manage");
-  const activeTab: BottomTab =
-    !debugEnabled && bottomTab === "debug" ? "manage" : bottomTab;
-
-  useEffect(() => {
-    onDebugActiveChange(debugEnabled && activeTab === "debug");
-  }, [activeTab, debugEnabled, onDebugActiveChange]);
-
-  useEffect(() => {
-    return () => onDebugActiveChange(false);
-  }, [onDebugActiveChange]);
-
-  const tabClass = (tab: BottomTab) =>
-    `flex-1 px-4 py-3 text-sm font-medium transition-colors ${
-      activeTab === tab
-        ? "border-b-2 border-primary text-foreground"
-        : "text-muted-foreground hover:text-foreground"
-    }`;
-
-  return (
-    <div className="rounded-xl border bg-background shadow-sm">
-      <div className="flex border-b" role="tablist" aria-label="房间面板">
-        <button
-          type="button"
-          role="tab"
-          aria-selected={activeTab === "manage"}
-          onClick={() => setBottomTab("manage")}
-          className={tabClass("manage")}
-        >
-          房间管理
-        </button>
-        <button
-          type="button"
-          role="tab"
-          aria-selected={activeTab === "members"}
-          onClick={() => setBottomTab("members")}
-          className={tabClass("members")}
-        >
-          成员列表（{participants.length}）
-        </button>
-        {debugEnabled ? (
-          <button
-            type="button"
-            role="tab"
-            aria-selected={activeTab === "debug"}
-            onClick={() => setBottomTab("debug")}
-            className={tabClass("debug")}
-          >
-            调试信息
-          </button>
-        ) : null}
-      </div>
-
-      <div className="p-5" role="tabpanel">
-        {activeTab === "manage" ? (
-          <ManageTab
-            room={room}
-            isAdmin={isAdmin}
-            initialPassword={joinPassword}
-            debugEnabled={debugEnabled}
-            audioLevelsEnabled={audioLevelsEnabled}
-            onAudioLevelsChange={onAudioLevelsChange}
-            onPasswordChanged={onPasswordChanged}
-            onRoomUpdated={onRoomUpdated}
-            onNotice={onNotice}
-            onError={onError}
-            onLeave={onLeave}
-            onCloseRoom={onCloseRoom}
-          />
-        ) : activeTab === "members" ? (
-          <MembersTab
-            participants={participants}
-            membershipUserId={membershipUserId}
-            isAdmin={isAdmin}
-            socketStatus={socketStatus}
-            joining={joining}
-            onRefresh={onRefreshMembers}
-            onSetAdmin={onSetAdmin}
-          />
-        ) : (
-          <RoomDebugPanel
-            subscribeDebugInfo={subscribeDebugInfo}
-            getDebugInfo={getDebugInfo}
-            participants={participants}
-            socketStatus={socketStatusLabel(socketStatus)}
-            mediaError={mediaError}
-            generalError={generalError}
-          />
-        )}
-      </div>
-    </div>
-  );
-});
-
-type RoomPageContentProps = Omit<
-  RoomPageProps,
-  "links" | "user" | "returnTo"
->;
-
-export function RoomPage(props: RoomPageProps) {
-  const { links, user, returnTo, ...contentProps } = props;
-  return (
-    <DashboardShell links={links} user={user} returnTo={returnTo}>
-      <RoomPageContent {...contentProps} />
-    </DashboardShell>
-  );
-}
-
-function RoomPageContent({
+export function RoomPage({
+  links,
+  user,
+  returnTo,
   room: initialRoom,
   participants: initialParticipants,
   membership: initialMembership,
   requiresPassword,
   initialPassword,
   passwordError: initialPasswordError,
-  debugEnabled,
-}: RoomPageContentProps) {
+}: RoomPageProps) {
   const [room, setRoom] = useState<RoomSummary | null>(initialRoom);
   const [participants, setParticipants] = useState<ParticipantView[]>(
     initialParticipants,
@@ -835,9 +147,8 @@ function RoomPageContent({
   const [membership, setMembership] = useState<RoomParticipant | null>(
     initialMembership,
   );
-  const [joinPassword, setJoinPassword] = useState<string | null>(
-    initialPassword,
-  );
+  const [password, setPassword] = useState(initialPassword ?? "");
+  const [newPassword, setNewPassword] = useState("");
   const [needsPassword, setNeedsPassword] = useState(
     Boolean(initialRoom) &&
       initialRoom?.status === "active" &&
@@ -850,14 +161,15 @@ function RoomPageContent({
   const [error, setError] = useState<string | null>(null);
   const [notice, setNotice] = useState<string | null>(null);
   const [joining, setJoining] = useState(false);
+  const [resettingPassword, setResettingPassword] = useState(false);
   const [messages, setMessages] = useState<ChatMessage[]>([]);
+  const [chatText, setChatText] = useState("");
   const [socketStatus, setSocketStatus] = useState<SocketStatus>("idle");
   const [qualityPolicy, setQualityPolicy] = useState<QualityPolicy | null>(
     null,
   );
   const [closedReason, setClosedReason] = useState<string | null>(null);
-  const [debugTabActive, setDebugTabActive] = useState(false);
-  const [audioLevelsEnabled, setAudioLevelsEnabled] = useState(true);
+  const [bottomTab, setBottomTab] = useState<BottomTab>("manage");
   const [spotlightUserId, setSpotlightUserId] = useState<string | null>(null);
   const [mutedPeers, setMutedPeers] = useState<Set<string>>(() => new Set());
   const [hiddenPeers, setHiddenPeers] = useState<Set<string>>(() => new Set());
@@ -865,32 +177,11 @@ function RoomPageContent({
   const autoJoinStarted = useRef(false);
   const socketRef = useRef<WebSocket | null>(null);
   const leavingRef = useRef(false);
+  const messageEndRef = useRef<HTMLDivElement | null>(null);
 
   const roomId = room?.id ?? null;
   const roomStatus = room?.status ?? null;
   const membershipUserId = membership?.userId ?? null;
-
-  useEffect(() => {
-    try {
-      if (window.localStorage.getItem(AUDIO_LEVELS_STORAGE_KEY) === "off") {
-        setAudioLevelsEnabled(false);
-      }
-    } catch {
-      // Ignore storage failures.
-    }
-  }, []);
-
-  const handleAudioLevelsChange = useCallback((enabled: boolean) => {
-    setAudioLevelsEnabled(enabled);
-    try {
-      window.localStorage.setItem(
-        AUDIO_LEVELS_STORAGE_KEY,
-        enabled ? "on" : "off",
-      );
-    } catch {
-      // Ignore storage failures.
-    }
-  }, []);
 
   const sendPacket = useCallback(
     (payload: Record<string, unknown>, silent = false) => {
@@ -913,13 +204,15 @@ function RoomPageContent({
   const media = useRoomMedia({
     selfUserId: membershipUserId,
     active: Boolean(membership && roomStatus === "active"),
-    debugActive: debugEnabled && debugTabActive,
-    audioLevelsEnabled,
     qualityPolicy,
     sendPacket,
   });
   const mediaRef = useRef(media);
   mediaRef.current = media;
+
+  useEffect(() => {
+    messageEndRef.current?.scrollIntoView({ block: "end" });
+  }, [messages.length]);
 
   useEffect(() => {
     if (!spotlightUserId) return;
@@ -968,7 +261,7 @@ function RoomPageContent({
         setNeedsPassword(false);
         setPasswordError(null);
         if (passwordValue) {
-          setJoinPassword(passwordValue);
+          setPassword(passwordValue);
         }
       } catch (joinError) {
         setError(
@@ -1275,17 +568,18 @@ function RoomPageContent({
     };
   }, [membershipUserId, roomId, roomStatus]);
 
-  const handleJoinPasswordSubmit = useCallback(
-    (value: string) => {
-      if (value === "") {
+  const handlePasswordSubmit = useCallback(
+    (event: FormEvent<HTMLFormElement>) => {
+      event.preventDefault();
+      if (password === "") {
         setPasswordError("请输入房间密码");
         return;
       }
       setPasswordError(null);
       setError(null);
-      void performJoin(value);
+      void performJoin(password);
     },
-    [performJoin],
+    [password, performJoin],
   );
 
   const handleRefreshMembers = useCallback(() => {
@@ -1293,17 +587,95 @@ function RoomPageContent({
     void performJoin(undefined);
   }, [performJoin]);
 
-  const handleSendChat = useCallback(
-    (text: string): boolean => {
-      const trimmed = text.trim();
-      if (!trimmed) return true;
-      if (trimmed.length > 2000) {
-        setError("聊天内容不能超过 2000 个字符");
-        return false;
+  const handleCopyShareLink = useCallback(async () => {
+    if (!room) return;
+    setNotice(null);
+    setError(null);
+    const url = new URL(
+      `/room/${encodeURIComponent(room.id)}`,
+      window.location.origin,
+    );
+    const includePassword = room.hasPassword && password !== "";
+    if (includePassword) {
+      url.searchParams.set("password", password);
+    }
+    const link = url.toString();
+    try {
+      await navigator.clipboard.writeText(link);
+      setNotice(
+        includePassword
+          ? "已复制含密码的分享链接，请只分享给可信成员"
+          : "已复制分享链接",
+      );
+    } catch {
+      window.prompt("复制分享链接", link);
+    }
+  }, [password, room]);
+
+  const handleResetPassword = useCallback(
+    async (event: FormEvent<HTMLFormElement>) => {
+      event.preventDefault();
+      if (!room) return;
+      const nextPassword = newPassword;
+      if (nextPassword !== "") {
+        if (
+          nextPassword.length < ROOM_LIMITS.passwordMin ||
+          nextPassword.length > ROOM_LIMITS.passwordMax
+        ) {
+          setError(
+            `房间密码长度需为 ${ROOM_LIMITS.passwordMin}–${ROOM_LIMITS.passwordMax} 个字符`,
+          );
+          return;
+        }
       }
-      return sendPacket({ type: "chat", text: trimmed });
+
+      setResettingPassword(true);
+      setError(null);
+      setNotice(null);
+      try {
+        const result = await actions.room.resetPassword({
+          roomId: room.id,
+          password: nextPassword === "" ? null : nextPassword,
+        });
+        if (result.error) {
+          setError(result.error.message);
+          return;
+        }
+        setRoom(result.data.room);
+        setNewPassword("");
+        if (nextPassword === "") {
+          setPassword("");
+          setNotice("已移除房间密码");
+        } else {
+          setPassword(nextPassword);
+          setNotice("房间密码已更新，分享链接将使用新密码");
+        }
+      } catch (resetError) {
+        setError(
+          resetError instanceof Error
+            ? resetError.message
+            : "重置房间密码失败，请重试",
+        );
+      } finally {
+        setResettingPassword(false);
+      }
     },
-    [sendPacket],
+    [newPassword, room],
+  );
+
+  const handleSendChat = useCallback(
+    (event: FormEvent<HTMLFormElement>) => {
+      event.preventDefault();
+      const text = chatText.trim();
+      if (!text) return;
+      if (text.length > 2000) {
+        setError("聊天内容不能超过 2000 个字符");
+        return;
+      }
+      if (!sendPacket({ type: "chat", text })) return;
+      setChatText("");
+    },
+    [chatText, sendPacket],
   );
 
   const handleLeave = useCallback(() => {
@@ -1358,105 +730,97 @@ function RoomPageContent({
     });
   }, []);
 
-  const tileParticipants = useMemo<ParticipantView[]>(() => {
-    if (!membership) return [];
-    const selfParticipant: ParticipantView =
-      participants.find((item) => item.userId === membership.userId) ?? {
-        ...membership,
-        online: true,
-      };
-    const others = participants
-      .filter(
-        (item) => item.online === true && item.userId !== membership.userId,
-      )
-      .sort((left, right) => left.joinOrder - right.joinOrder);
-    return [selfParticipant, ...others];
-  }, [membership, participants]);
-
-  const videoTiles = useMemo<VideoTileData[]>(
-    () =>
-      tileParticipants.map((participant) => {
-        const isLocal = participant.userId === membership?.userId;
-        const remoteState = media.remoteMedia[participant.userId];
-        const microphoneOn = isLocal
-          ? media.localMicOn
-          : (remoteState?.microphone ?? true);
-        return {
-          userId: participant.userId,
-          email: participant.email,
-          isLocal,
-          stream: isLocal
-            ? media.localStream
-            : (media.remoteStreams[participant.userId] ?? null),
-          cameraOn: isLocal
-            ? media.localCameraOn
-            : (remoteState?.camera ?? true),
-          microphoneOn,
-          muted: mutedPeers.has(participant.userId),
-          videoHidden: hiddenPeers.has(participant.userId),
-          connectionState: isLocal
-            ? undefined
-            : media.peerStates[participant.userId],
-        };
-      }),
-    [
-      tileParticipants,
-      membership,
-      media.remoteMedia,
-      media.localMicOn,
-      media.localCameraOn,
-      media.localStream,
-      media.remoteStreams,
-      media.peerStates,
-      mutedPeers,
-      hiddenPeers,
-    ],
-  );
-
   if (!room) {
     return (
-      <section className="mt-8 max-w-5xl space-y-5 md:mt-0">
-        <header className="flex items-center justify-between gap-4">
-          <h1 className="text-2xl font-semibold">房间不存在</h1>
-          <BackToList />
-        </header>
-        <div className="rounded-xl border bg-background p-5 text-sm text-muted-foreground shadow-sm">
-          该房间不存在或链接有误。
-        </div>
-      </section>
+      <DashboardShell links={links} user={user} returnTo={returnTo}>
+        <section className="mt-8 max-w-5xl space-y-5 md:mt-0">
+          <header className="flex items-center justify-between gap-4">
+            <h1 className="text-2xl font-semibold">房间不存在</h1>
+            <BackToList />
+          </header>
+          <div className="rounded-xl border bg-background p-5 text-sm text-muted-foreground shadow-sm">
+            该房间不存在或链接有误。
+          </div>
+        </section>
+      </DashboardShell>
     );
   }
 
   if (room.status === "closed") {
     return (
-      <section className="mt-8 max-w-5xl space-y-5 md:mt-0">
-        <header className="flex items-center justify-between gap-4">
-          <div>
-            <h1 className="text-2xl font-semibold">{room.name}</h1>
-            <p className="mt-1 text-sm text-muted-foreground">
-              {closedReasonLabel(closedReason)}
-            </p>
+      <DashboardShell links={links} user={user} returnTo={returnTo}>
+        <section className="mt-8 max-w-5xl space-y-5 md:mt-0">
+          <header className="flex items-center justify-between gap-4">
+            <div>
+              <h1 className="text-2xl font-semibold">{room.name}</h1>
+              <p className="mt-1 text-sm text-muted-foreground">
+                {closedReasonLabel(closedReason)}
+              </p>
+            </div>
+            <BackToList />
+          </header>
+          <div className="rounded-xl border bg-background p-5 text-sm text-muted-foreground shadow-sm">
+            该房间已于{" "}
+            {room.closedAt ? formatGmt8(room.closedAt) : "未知时间"} 关闭。
           </div>
-          <BackToList />
-        </header>
-        <div className="rounded-xl border bg-background p-5 text-sm text-muted-foreground shadow-sm">
-          该房间已于{" "}
-          {room.closedAt ? formatGmt8(room.closedAt) : "未知时间"} 关闭。
-        </div>
-      </section>
+        </section>
+      </DashboardShell>
     );
   }
 
   const isAdmin = Boolean(
     membership && room.adminUserId === membership.userId,
   );
+  const sharePath = `/room/${encodeURIComponent(room.id)}${
+    room.hasPassword && password !== ""
+      ? `?password=${encodeURIComponent("•".repeat(Math.min(password.length, 12)))}`
+      : ""
+  }`;
   const hasLocalVideoTrack =
     (media.localStream?.getVideoTracks().length ?? 0) > 0;
   const hasLocalAudioTrack =
     (media.localStream?.getAudioTracks().length ?? 0) > 0;
 
+  const selfParticipant: ParticipantView | null = membership
+    ? (participants.find((item) => item.userId === membership.userId) ?? {
+        ...membership,
+        online: true,
+      })
+    : null;
+  const otherOnlineParticipants = participants
+    .filter((item) => item.online === true && item.userId !== membership?.userId)
+    .sort((left, right) => left.joinOrder - right.joinOrder);
+  const tileParticipants = membership
+    ? [selfParticipant!, ...otherOnlineParticipants]
+    : [];
+
+  const videoTiles: VideoTileData[] = tileParticipants.map((participant) => {
+    const isLocal = participant.userId === membership?.userId;
+    const remoteState = media.remoteMedia[participant.userId];
+    return {
+      userId: participant.userId,
+      email: participant.email,
+      isLocal,
+      stream: isLocal
+        ? media.localStream
+        : (media.remoteStreams[participant.userId] ?? null),
+      cameraOn: isLocal
+        ? media.localCameraOn
+        : (remoteState?.camera ?? true),
+      microphoneOn: isLocal
+        ? media.localMicOn
+        : (remoteState?.microphone ?? true),
+      muted: mutedPeers.has(participant.userId),
+      videoHidden: hiddenPeers.has(participant.userId),
+      connectionState: isLocal
+        ? undefined
+        : media.peerStates[participant.userId],
+    };
+  });
+
   return (
-    <section className="mt-8 max-w-7xl space-y-5 md:mt-0">
+    <DashboardShell links={links} user={user} returnTo={returnTo}>
+      <section className="mt-8 max-w-7xl space-y-5 md:mt-0">
         <header className="flex flex-wrap items-start justify-between gap-4">
           <div>
             <h1 className="text-2xl font-semibold">{room.name}</h1>
@@ -1522,11 +886,47 @@ function RoomPageContent({
 
         {!membership ? (
           needsPassword ? (
-            <JoinPasswordForm
-              joining={joining}
-              passwordError={passwordError}
-              onSubmit={handleJoinPasswordSubmit}
-            />
+            <form
+              onSubmit={handlePasswordSubmit}
+              className="rounded-xl border bg-background p-5 shadow-sm"
+            >
+              <div className="flex items-center gap-2">
+                <Lock className="size-4 text-muted-foreground" />
+                <h2 className="text-lg font-semibold">需要房间密码</h2>
+              </div>
+              <p className="mt-1 text-xs text-muted-foreground">
+                输入密码后即可加入房间；分享链接可携带该密码。
+              </p>
+              <div className="mt-4 flex flex-col gap-3 sm:flex-row sm:items-end">
+                <label className="flex flex-1 flex-col gap-1.5">
+                  <span className="text-xs font-semibold text-muted-foreground">
+                    房间密码
+                  </span>
+                  <Input
+                    type="password"
+                    autoComplete="off"
+                    value={password}
+                    onChange={(event) => setPassword(event.target.value)}
+                    placeholder="请输入房间密码"
+                    disabled={joining}
+                    aria-invalid={passwordError ? true : undefined}
+                  />
+                </label>
+                <Button type="submit" disabled={joining}>
+                  {joining ? (
+                    <>
+                      <Loader2 className="animate-spin" />
+                      验证中...
+                    </>
+                  ) : (
+                    "验证并加入"
+                  )}
+                </Button>
+              </div>
+              {passwordError ? (
+                <p className="mt-2 text-xs text-destructive">{passwordError}</p>
+              ) : null}
+            </form>
           ) : (
             <div className="rounded-xl border bg-background p-5 shadow-sm">
               <div className="flex items-center gap-2 text-sm text-muted-foreground">
@@ -1621,48 +1021,332 @@ function RoomPageContent({
                 <VideoGrid
                   tiles={videoTiles}
                   spotlightUserId={spotlightUserId}
-                  subscribeAudioLevel={media.subscribeAudioLevel}
                   onSpotlight={setSpotlightUserId}
                   onToggleMute={toggleMutedPeer}
                   onToggleVideoHidden={toggleHiddenPeer}
                 />
               </div>
 
-              <ChatPanel
-                messages={messages}
-                selfUserId={membership.userId}
-                connected={socketStatus === "connected"}
-                onSend={handleSendChat}
-              />
+              <div className="flex flex-col rounded-xl border bg-background p-4 shadow-sm xl:sticky xl:top-4">
+                <div className="flex items-center gap-2">
+                  <MessageSquare className="size-4 text-muted-foreground" />
+                  <h2 className="text-lg font-semibold">文字聊天</h2>
+                </div>
+                <p className="mt-1 text-xs text-muted-foreground">
+                  聊天记录仅保存在房间内存中，房间关闭或服务重启后会消失。
+                </p>
+
+                <div className="mt-3 h-96 overflow-y-auto rounded-lg border bg-muted/20 p-3 xl:h-120">
+                  {messages.length === 0 ? (
+                    <p className="text-sm text-muted-foreground">
+                      还没有消息，打个招呼吧。
+                    </p>
+                  ) : (
+                    <ul className="space-y-3">
+                      {messages.map((message) => {
+                        const mine = message.fromUserId === membership.userId;
+                        return (
+                          <li
+                            key={message.id}
+                            className={`flex flex-col gap-1 ${
+                              mine ? "items-end" : "items-start"
+                            }`}
+                          >
+                            <div className="flex items-center gap-2 text-xs text-muted-foreground">
+                              <span>{mine ? "我" : message.fromEmail}</span>
+                              <span>{formatTimeGmt8(message.sentAt)}</span>
+                            </div>
+                            <div
+                              className={`max-w-[85%] rounded-lg px-3 py-2 text-sm wrap-break-word whitespace-pre-wrap ${
+                                mine
+                                  ? "bg-primary text-primary-foreground"
+                                  : "border bg-background"
+                              }`}
+                            >
+                              {message.text}
+                            </div>
+                          </li>
+                        );
+                      })}
+                    </ul>
+                  )}
+                  <div ref={messageEndRef} />
+                </div>
+
+                <form
+                  onSubmit={handleSendChat}
+                  className="mt-3 flex items-end gap-2"
+                >
+                  <Input
+                    value={chatText}
+                    onChange={(event) => setChatText(event.target.value)}
+                    maxLength={2000}
+                    placeholder={
+                      socketStatus === "connected"
+                        ? "输入消息..."
+                        : "正在连接聊天服务..."
+                    }
+                    disabled={socketStatus !== "connected"}
+                  />
+                  <Button
+                    type="submit"
+                    disabled={
+                      socketStatus !== "connected" || chatText.trim() === ""
+                    }
+                  >
+                    <Send />
+                    发送
+                  </Button>
+                </form>
+              </div>
             </div>
 
-            <RoomTabs
-              debugEnabled={debugEnabled}
-              onDebugActiveChange={setDebugTabActive}
-              room={room}
-              isAdmin={isAdmin}
-              joinPassword={joinPassword}
-              onPasswordChanged={setJoinPassword}
-              onRoomUpdated={setRoom}
-              onNotice={setNotice}
-              onError={setError}
-              onLeave={handleLeave}
-              onCloseRoom={handleCloseRoom}
-              participants={participants}
-              membershipUserId={membership.userId}
-              socketStatus={socketStatus}
-              joining={joining}
-              onRefreshMembers={handleRefreshMembers}
-              onSetAdmin={handleSetAdmin}
-              subscribeDebugInfo={media.subscribeDebugInfo}
-              getDebugInfo={media.getDebugInfo}
-              mediaError={media.mediaError}
-              generalError={error}
-              audioLevelsEnabled={audioLevelsEnabled}
-              onAudioLevelsChange={handleAudioLevelsChange}
-            />
+            <div className="rounded-xl border bg-background shadow-sm">
+              <div
+                className="flex border-b"
+                role="tablist"
+                aria-label="房间面板"
+              >
+                <button
+                  type="button"
+                  role="tab"
+                  aria-selected={bottomTab === "manage"}
+                  onClick={() => setBottomTab("manage")}
+                  className={`flex-1 px-4 py-3 text-sm font-medium transition-colors ${
+                    bottomTab === "manage"
+                      ? "border-b-2 border-primary text-foreground"
+                      : "text-muted-foreground hover:text-foreground"
+                  }`}
+                >
+                  房间管理
+                </button>
+                <button
+                  type="button"
+                  role="tab"
+                  aria-selected={bottomTab === "members"}
+                  onClick={() => setBottomTab("members")}
+                  className={`flex-1 px-4 py-3 text-sm font-medium transition-colors ${
+                    bottomTab === "members"
+                      ? "border-b-2 border-primary text-foreground"
+                      : "text-muted-foreground hover:text-foreground"
+                  }`}
+                >
+                  成员列表（{participants.length}）
+                </button>
+              </div>
+
+              <div className="p-5" role="tabpanel">
+                {bottomTab === "manage" ? (
+                  <div className="space-y-5">
+                    <div>
+                      <div className="flex flex-wrap items-center justify-between gap-3">
+                        <div>
+                          <h2 className="text-lg font-semibold">分享房间</h2>
+                          <p className="mt-1 text-xs text-muted-foreground">
+                            已加入的成员可以复制链接邀请其他人。
+                          </p>
+                        </div>
+                        <Button
+                          type="button"
+                          variant="outline"
+                          size="sm"
+                          onClick={() => void handleCopyShareLink()}
+                        >
+                          <Copy />
+                          复制分享链接
+                        </Button>
+                      </div>
+
+                      <div className="mt-3 rounded-lg border bg-muted/30 px-3 py-2 font-mono text-xs break-all text-muted-foreground">
+                        {sharePath}
+                      </div>
+
+                      {room.hasPassword ? (
+                        <div className="mt-3">
+                          <label className="flex flex-col gap-1.5">
+                            <span className="text-xs font-semibold text-muted-foreground">
+                              分享密码
+                            </span>
+                            <Input
+                              type="password"
+                              autoComplete="off"
+                              value={password}
+                              onChange={(event) =>
+                                setPassword(event.target.value)
+                              }
+                              placeholder="输入房间密码后可生成带密码的分享链接"
+                            />
+                          </label>
+                          <p className="mt-2 text-xs text-amber-700">
+                            带密码的链接会包含房间密码，请只分享给可信成员。
+                          </p>
+                        </div>
+                      ) : null}
+                    </div>
+
+                    {isAdmin ? (
+                      <form
+                        onSubmit={handleResetPassword}
+                        className="border-t pt-4"
+                      >
+                        <h3 className="text-sm font-semibold">
+                          管理员设置 · 重置密码
+                        </h3>
+                        <p className="mt-1 text-xs text-muted-foreground">
+                          忘记原密码时可以设置新密码或移除密码；留空表示移除密码。
+                        </p>
+                        <div className="mt-3 flex flex-col gap-3 sm:flex-row sm:items-end">
+                          <label className="flex flex-1 flex-col gap-1.5">
+                            <span className="text-xs font-semibold text-muted-foreground">
+                              新密码（{ROOM_LIMITS.passwordMin}–
+                              {ROOM_LIMITS.passwordMax} 位）
+                            </span>
+                            <Input
+                              type="password"
+                              autoComplete="new-password"
+                              value={newPassword}
+                              onChange={(event) =>
+                                setNewPassword(event.target.value)
+                              }
+                              maxLength={ROOM_LIMITS.passwordMax}
+                              placeholder="留空表示移除房间密码"
+                              disabled={resettingPassword}
+                            />
+                          </label>
+                          <Button type="submit" disabled={resettingPassword}>
+                            {resettingPassword ? (
+                              <>
+                                <Loader2 className="animate-spin" />
+                                保存中...
+                              </>
+                            ) : (
+                              "更新密码"
+                            )}
+                          </Button>
+                        </div>
+                      </form>
+                    ) : null}
+
+                    <div className="flex flex-wrap items-center gap-2 border-t pt-4">
+                      <Button
+                        type="button"
+                        variant="outline"
+                        size="sm"
+                        onClick={handleLeave}
+                      >
+                        <LogOut />
+                        离开房间
+                      </Button>
+                      {isAdmin ? (
+                        <Button
+                          type="button"
+                          variant="destructive"
+                          size="sm"
+                          onClick={handleCloseRoom}
+                        >
+                          <Power />
+                          关闭房间
+                        </Button>
+                      ) : null}
+                    </div>
+                  </div>
+                ) : (
+                  <div>
+                    <div className="flex items-center justify-between gap-4">
+                      <div>
+                        <h2 className="text-lg font-semibold">房间成员</h2>
+                        <p className="mt-1 text-xs text-muted-foreground">
+                          共 {participants.length} 人（按进入顺序排序）
+                        </p>
+                      </div>
+                      <Button
+                        type="button"
+                        variant="outline"
+                        size="sm"
+                        onClick={handleRefreshMembers}
+                        disabled={joining}
+                      >
+                        <RefreshCw
+                          className={joining ? "animate-spin" : undefined}
+                        />
+                        刷新
+                      </Button>
+                    </div>
+
+                    <ul className="mt-4 divide-y rounded-lg border">
+                      {participants.map((participant) => {
+                        const isMe = participant.userId === membership.userId;
+                        const online = participant.online === true;
+                        return (
+                          <li
+                            key={participant.userId}
+                            className="flex flex-wrap items-center justify-between gap-3 px-4 py-3"
+                          >
+                            <div className="flex min-w-0 items-center gap-3">
+                              <div className="relative shrink-0">
+                                <RoomAvatar
+                                  email={participant.email}
+                                  className="size-8"
+                                />
+                                <span
+                                  title={online ? "在线" : "离线"}
+                                  className={`absolute -right-0.5 -bottom-0.5 size-2.5 rounded-full ring-2 ring-background ${
+                                    online
+                                      ? "bg-emerald-500"
+                                      : "bg-muted-foreground/30"
+                                  }`}
+                                />
+                              </div>
+                              <div className="min-w-0">
+                                <div className="flex flex-wrap items-center gap-2">
+                                  <span className="truncate text-sm font-medium">
+                                    {participant.email}
+                                  </span>
+                                  {isMe ? (
+                                    <span className="rounded-full border px-2 py-0.5 text-xs text-muted-foreground">
+                                      我
+                                    </span>
+                                  ) : null}
+                                  {participant.role === "admin" ? (
+                                    <span className="inline-flex items-center gap-1 rounded-full border border-amber-200 bg-amber-50 px-2 py-0.5 text-xs text-amber-800">
+                                      <Crown className="size-3" />
+                                      管理员
+                                    </span>
+                                  ) : null}
+                                </div>
+                                <div className="mt-0.5 text-xs text-muted-foreground">
+                                  {online ? "在线" : "离线"} · 第{" "}
+                                  {participant.joinOrder} 位 · 加入于{" "}
+                                  {formatGmt8(participant.joinedAt)}
+                                </div>
+                              </div>
+                            </div>
+
+                            {isAdmin && !isMe ? (
+                              <Button
+                                type="button"
+                                variant="outline"
+                                size="xs"
+                                onClick={() =>
+                                  handleSetAdmin(participant.userId)
+                                }
+                                disabled={socketStatus !== "connected"}
+                              >
+                                <Crown />
+                                设为管理员
+                              </Button>
+                            ) : null}
+                          </li>
+                        );
+                      })}
+                    </ul>
+                  </div>
+                )}
+              </div>
+            </div>
           </>
         )}
-    </section>
+      </section>
+    </DashboardShell>
   );
 }

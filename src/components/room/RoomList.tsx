@@ -7,7 +7,7 @@ import {
   Unlock,
   Users,
 } from "lucide-react";
-import { useCallback, useEffect, useState, type FormEvent } from "react";
+import { useCallback, useState, type FormEvent } from "react";
 
 import type { NavLink } from "@/components/AppSidebar";
 import { DashboardShell } from "@/components/DashboardShell";
@@ -24,32 +24,6 @@ import {
 import { ROOM_LIMITS, type RoomSummary } from "@/lib/room/types";
 
 const PARTICIPANT_OPTIONS = ["2", "3", "4"] as const;
-const DEBUG_ROOMS_STORAGE_KEY = "room:debug-rooms";
-
-function loadDebugRoomIds(): Set<string> {
-  try {
-    const raw = window.localStorage.getItem(DEBUG_ROOMS_STORAGE_KEY);
-    if (!raw) return new Set();
-    const parsed: unknown = JSON.parse(raw);
-    if (!Array.isArray(parsed)) return new Set();
-    return new Set(
-      parsed.filter((value): value is string => typeof value === "string"),
-    );
-  } catch {
-    return new Set();
-  }
-}
-
-function saveDebugRoomIds(ids: Set<string>): void {
-  try {
-    window.localStorage.setItem(
-      DEBUG_ROOMS_STORAGE_KEY,
-      JSON.stringify(Array.from(ids)),
-    );
-  } catch {
-    // Ignore storage failures (private mode, quota, etc.).
-  }
-}
 
 interface RoomListProps {
   links: NavLink[];
@@ -58,20 +32,18 @@ interface RoomListProps {
   initialRooms: RoomSummary[];
 }
 
-const GMT8_FORMATTER = new Intl.DateTimeFormat("zh-CN", {
-  timeZone: "Asia/Shanghai",
-  year: "numeric",
-  month: "2-digit",
-  day: "2-digit",
-  hour: "2-digit",
-  minute: "2-digit",
-  hour12: false,
-});
-
 function formatGmt8(iso: string): string {
   const date = new Date(iso);
   if (Number.isNaN(date.getTime())) return iso;
-  return GMT8_FORMATTER.format(date);
+  return new Intl.DateTimeFormat("zh-CN", {
+    timeZone: "Asia/Shanghai",
+    year: "numeric",
+    month: "2-digit",
+    day: "2-digit",
+    hour: "2-digit",
+    minute: "2-digit",
+    hour12: false,
+  }).format(date);
 }
 
 export function RoomList({
@@ -84,17 +56,9 @@ export function RoomList({
   const [name, setName] = useState("");
   const [maxParticipants, setMaxParticipants] = useState<string>("4");
   const [password, setPassword] = useState("");
-  const [enableDebug, setEnableDebug] = useState(false);
-  const [debugRoomIds, setDebugRoomIds] = useState<Set<string>>(
-    () => new Set(),
-  );
   const [creating, setCreating] = useState(false);
   const [refreshing, setRefreshing] = useState(false);
   const [error, setError] = useState<string | null>(null);
-
-  useEffect(() => {
-    setDebugRoomIds(loadDebugRoomIds());
-  }, []);
 
   const handleMaxParticipantsChange = useCallback((value: unknown) => {
     if (
@@ -151,16 +115,6 @@ export function RoomList({
         if (password !== "") {
           target.searchParams.set("password", password);
         }
-        if (enableDebug) {
-          target.searchParams.set("debug", "1");
-          const createdRoomId = result.data.room.id;
-          setDebugRoomIds((previous) => {
-            const next = new Set(previous);
-            next.add(createdRoomId);
-            saveDebugRoomIds(next);
-            return next;
-          });
-        }
         window.location.assign(`${target.pathname}${target.search}`);
       } catch (createError) {
         setError(
@@ -172,7 +126,7 @@ export function RoomList({
         setCreating(false);
       }
     },
-    [enableDebug, maxParticipants, name, password],
+    [maxParticipants, name, password],
   );
 
   const handleRefresh = useCallback(async () => {
@@ -279,17 +233,7 @@ export function RoomList({
             </label>
           </div>
 
-          <div className="mt-4 flex flex-wrap items-center justify-between gap-3">
-            <label className="inline-flex cursor-pointer items-center gap-2 text-sm">
-              <input
-                type="checkbox"
-                className="size-4 accent-primary"
-                checked={enableDebug}
-                onChange={(event) => setEnableDebug(event.target.checked)}
-                disabled={creating}
-              />
-              创建后开启调试面板（链接携带 ?debug）
-            </label>
+          <div className="mt-4 flex items-center justify-end">
             <Button type="submit" disabled={creating}>
               {creating ? (
                 <>
@@ -365,9 +309,7 @@ export function RoomList({
                     </div>
 
                     <a
-                      href={`/room/${encodeURIComponent(room.id)}${
-                        debugRoomIds.has(room.id) ? "?debug=1" : ""
-                      }`}
+                      href={`/room/${encodeURIComponent(room.id)}`}
                       className={buttonVariants({
                         variant: "outline",
                         size: "sm",
