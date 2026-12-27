@@ -100,7 +100,7 @@ function UploadedTime({ uploaded }: { uploaded?: Date }) {
 }
 
 export const BucketList = () => {
-  const { notifyPrefixUsed } = useBucketDirectories();
+  const { directories, notifyPrefixUsed } = useBucketDirectories();
   const [prefix, setPrefix, directoriesReady] = useDirectorySelection();
   const [cursor, setCursor] = useState<string | undefined>();
   const [list, setList] = useState<Partial<R2Object>[]>([]);
@@ -204,7 +204,7 @@ export const BucketList = () => {
 
   const handlePrefixChange = useCallback(async (next: string) => {
     const normalized = normalizeDirectory(next);
-    if (normalized !== "/") {
+    if (normalized !== "/" && !directories.includes(normalized)) {
       const result = await actions.bucket.exists({ prefix: normalized });
       if (result.error) throw new Error(result.error.message);
       if (!result.data?.exists) {
@@ -215,7 +215,7 @@ export const BucketList = () => {
     setSelectedKeys(new Set());
     setFilter("");
     setNotice(null);
-  }, []);
+  }, [directories, setPrefix]);
 
   const handleRefresh = useCallback(() => {
     setNotice(null);

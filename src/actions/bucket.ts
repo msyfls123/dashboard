@@ -21,7 +21,7 @@ function requireUser(context: ActionAPIContext) {
 export const bucket = {
   list: defineAction({
     input: z.object({
-      limit: z.number().optional(),
+      limit: z.number().int().min(1).max(1000).optional(),
       cursor: z.string().optional(),
       prefix: z.string().optional(),
     }),
@@ -122,6 +122,7 @@ export const bucket = {
       const targetPrefix = directoryToPrefix(targetDirectory);
       const moved: string[] = [];
       const failed: Array<{ key: string; error: string }> = [];
+      const copied: Array<{ source: string; destination: string }> = [];
       const keys = Array.from(new Set(input.keys));
 
       for (const key of keys) {
@@ -141,22 +142,37 @@ export const bucket = {
             failed.push({ key, error: '对象不存在' });
             continue;
           }
-          const existing = await env.bucket.head(destination);
-          if (existing) {
+          // Conditional put avoids a HEAD request on the destination.
+          const written = await env.bucket.put(destination, object.body, {
+            httpMetadata: object.httpMetadata,
+            customMetadata: object.customMetadata,
+            onlyIf: { etagDoesNotMatch: '*' },
+          });
+          if (!written) {
+            await object.body.cancel().catch(() => {});
             failed.push({ key, error: '目标对象已存在' });
             continue;
           }
-          await env.bucket.put(destination, object.body, {
-            httpMetadata: object.httpMetadata,
-            customMetadata: object.customMetadata,
-          });
-          await env.bucket.delete(key);
-          moved.push(destination);
+          copied.push({ source: key, destination });
         } catch (err) {
           failed.push({
             key,
             error: err instanceof Error ? err.message : '移动失败',
           });
+        }
+      }
+
+      if (copied.length > 0) {
+        try {
+          await env.bucket.delete(copied.map((item) => item.source));
+          for (const item of copied) {
+            moved.push(item.destination);
+          }
+        } catch (err) {
+          const error = err instanceof Error ? err.message : '删除源对象失败';
+          for (const item of copied) {
+            failed.push({ key: item.source, error });
+          }
         }
       }
 

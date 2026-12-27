@@ -42,6 +42,29 @@ export const SingleUpload = ({
   const [uploadedCount, setUploadedCount] = useState<number>(0);
 
   const handleUpload = useEffectEvent(async () => {
+    // A single PUT is 1 Class A operation instead of create + part + complete.
+    if (file.size <= CHUNK_SIZE) {
+      setStatus(Status.Uploading);
+      setUploadedCount(0);
+      const formData = new FormData();
+      formData.append("key", key);
+      formData.append("file", file, key);
+      try {
+        const result = await actions.upload.put(formData);
+        if (result.data) {
+          setUploadedCount(1);
+          setStatus(Status.Completed);
+          onCompleted?.();
+        } else {
+          setStatus(Status.Error);
+        }
+      } catch (err) {
+        console.error("Upload failed", err);
+        setStatus(Status.Error);
+      }
+      return;
+    }
+
     const uploadInit = await actions.upload.create({
       key,
       contentType: file.type,
@@ -52,6 +75,13 @@ export const SingleUpload = ({
     }
     setStatus(Status.Created);
     const { uploadId } = uploadInit.data;
+    const abortUpload = async () => {
+      try {
+        await actions.upload.abort({ key, uploadId });
+      } catch {
+        // Ignore abort failures; the upload is already failed.
+      }
+    };
 
     const uploadPart = async (index: number): Promise<R2UploadedPart> => {
       const slicedBlob = file.slice(
@@ -85,6 +115,7 @@ export const SingleUpload = ({
       );
     } catch (err) {
       console.error("Upload failed", err);
+      await abortUpload();
       setStatus(Status.Error);
       return;
     }
@@ -99,6 +130,7 @@ export const SingleUpload = ({
       setStatus(Status.Completed);
       onCompleted?.();
     } else {
+      await abortUpload();
       setStatus(Status.Error);
     }
   });

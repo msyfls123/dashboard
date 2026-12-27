@@ -20,6 +20,24 @@ export const upload = {
       }
     }
   }),
+  put: defineAction({
+    accept: 'form',
+    input: z.object({
+      key: z.string().min(1),
+      file: z.instanceof(File),
+    }),
+    handler: async ({ key, file }) => {
+      const object = await env.bucket.put(key, file, {
+        httpMetadata: {
+          contentType: file.type || 'application/octet-stream',
+        },
+      });
+      return {
+        key: object.key,
+        etag: object.httpEtag,
+      };
+    },
+  }),
   part: defineAction({
     accept: 'form',
     input: z.object({
