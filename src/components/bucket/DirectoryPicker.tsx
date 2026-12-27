@@ -1,5 +1,5 @@
 import { Autocomplete } from "@base-ui/react/autocomplete";
-import { Check, ChevronDown, Folder, Loader2 } from "lucide-react";
+import { Check, ChevronDown, Folder, Loader2, X } from "lucide-react";
 import { useCallback, useEffect, useId, useRef, useState } from "react";
 
 import { useBucketDirectories } from "@/components/bucket/directories-context";
@@ -115,11 +115,23 @@ export function DirectoryPicker({
             }}
             placeholder="/"
             disabled={disabled}
-            className="h-9 w-full min-w-0 rounded-md border border-input bg-white py-1 pr-14 pl-2.5 text-base shadow-xs transition-[color,box-shadow] outline-none placeholder:text-muted-foreground focus-visible:border-ring focus-visible:ring-3 focus-visible:ring-ring/50 aria-invalid:border-destructive aria-invalid:ring-3 aria-invalid:ring-destructive/20 disabled:cursor-not-allowed disabled:opacity-50 md:text-sm dark:bg-input/30 dark:aria-invalid:border-destructive/50"
+            className="h-9 w-full min-w-0 rounded-md border border-input bg-white py-1 pr-20 pl-2.5 text-base shadow-xs transition-[color,box-shadow] outline-none placeholder:text-muted-foreground focus-visible:border-ring focus-visible:ring-3 focus-visible:ring-ring/50 aria-invalid:border-destructive aria-invalid:ring-3 aria-invalid:ring-destructive/20 disabled:cursor-not-allowed disabled:opacity-50 md:text-sm dark:bg-input/30 dark:aria-invalid:border-destructive/50"
           />
           <div className="absolute inset-y-0 right-0 flex items-center gap-1 pr-1">
             {busy ? (
               <Loader2 className="size-4 animate-spin text-muted-foreground" />
+            ) : null}
+            {normalizeDirectory(draft) !== "/" ? (
+              <button
+                type="button"
+                aria-label="回到根目录"
+                disabled={disabled}
+                onMouseDown={(event) => event.preventDefault()}
+                onClick={() => void commit("/")}
+                className="flex h-full w-7 items-center justify-center text-muted-foreground hover:text-foreground disabled:cursor-not-allowed disabled:opacity-50"
+              >
+                <X className="size-4" />
+              </button>
             ) : null}
             <Autocomplete.Trigger
               type="button"

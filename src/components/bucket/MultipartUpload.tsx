@@ -3,7 +3,10 @@ import { useCallback, useEffect, useRef, useState, type DragEvent } from "react"
 
 import { DirectoryPicker } from "@/components/bucket/DirectoryPicker";
 import { SingleUpload } from "@/components/bucket/SingleUpload";
-import { useBucketDirectories } from "@/components/bucket/directories-context";
+import {
+  useBucketDirectories,
+  useDirectorySelection,
+} from "@/components/bucket/directories-context";
 import {
   Accordion,
   AccordionContent,
@@ -25,7 +28,7 @@ export const MultipartUpload = () => {
   const { notifyPrefixUsed } = useBucketDirectories();
   const fileRef = useRef<HTMLInputElement | null>(null);
   const dragDepthRef = useRef(0);
-  const [directory, setDirectory] = useState("/");
+  const [directory, setDirectory, directoriesReady] = useDirectorySelection();
   const [directoryError, setDirectoryError] = useState<string | null>(null);
   const [waitingFiles, setWaitingFiles] = useState<File[]>([]);
   const [uploadItems, setUploadItems] = useState<UploadItem[]>([]);
@@ -139,7 +142,9 @@ export const MultipartUpload = () => {
           size="lg"
           className="h-9"
           onClick={handleUpload}
-          disabled={!waitingFiles.length || Boolean(directoryError)}
+          disabled={
+            !waitingFiles.length || Boolean(directoryError) || !directoriesReady
+          }
         >
           Start
         </Button>

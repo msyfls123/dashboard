@@ -3,6 +3,7 @@ import {
   createContext,
   useCallback,
   useContext,
+  useEffect,
   useMemo,
   useRef,
   useState,
@@ -12,6 +13,13 @@ import {
 import { normalizeDirectory } from "@/lib/bucket";
 
 const DIRECTORY_CACHE_TTL_MS = 20 * 60 * 1000;
+const PREFERRED_DIRECTORY = "/default/";
+
+function pickDefaultDirectory(directories: string[]): string {
+  return directories.includes(PREFERRED_DIRECTORY)
+    ? PREFERRED_DIRECTORY
+    : "/";
+}
 
 function mergeWithRoot(list: string[]): string[] {
   const merged = Array.from(new Set(["/", ...list]));
@@ -25,6 +33,8 @@ function mergeWithRoot(list: string[]): string[] {
 
 interface BucketDirectoriesContextValue {
   directories: string[];
+  defaultDirectory: string;
+  ready: boolean;
   loadDirectories: (options?: { force?: boolean }) => Promise<string[]>;
   notifyPrefixUsed: (prefix: string) => void;
 }
@@ -38,6 +48,7 @@ export function BucketDirectoriesProvider({
   children: ReactNode;
 }) {
   const [directories, setDirectories] = useState<string[]>(["/"]);
+  const [ready, setReady] = useState(false);
   const directoriesRef = useRef<string[]>(["/"]);
   const lastLoadedAtRef = useRef(0);
   const inFlightRef = useRef<Promise<string[]> | null>(null);
@@ -68,6 +79,7 @@ export function BucketDirectoriesProvider({
           return directoriesRef.current;
         } finally {
           inFlightRef.current = null;
+          setReady(true);
         }
       })();
       inFlightRef.current = request;
@@ -75,6 +87,10 @@ export function BucketDirectoriesProvider({
     },
     [],
   );
+
+  useEffect(() => {
+    void loadDirectories();
+  }, [loadDirectories]);
 
   const notifyPrefixUsed = useCallback(
     (prefix: string) => {
@@ -87,9 +103,20 @@ export function BucketDirectoriesProvider({
     [loadDirectories],
   );
 
+  const defaultDirectory = useMemo(
+    () => pickDefaultDirectory(directories),
+    [directories],
+  );
+
   const value = useMemo(
-    () => ({ directories, loadDirectories, notifyPrefixUsed }),
-    [directories, loadDirectories, notifyPrefixUsed],
+    () => ({
+      directories,
+      defaultDirectory,
+      ready,
+      loadDirectories,
+      notifyPrefixUsed,
+    }),
+    [directories, defaultDirectory, ready, loadDirectories, notifyPrefixUsed],
   );
 
   return (
@@ -107,4 +134,15 @@ export function useBucketDirectories(): BucketDirectoriesContextValue {
     );
   }
   return context;
+}
+
+/**
+ * Directory selection that follows the preferred default directory until the
+ * user explicitly picks one. While directories are still loading this is "/".
+ */
+export function useDirectorySelection() {
+  const { defaultDirectory, ready } = useBucketDirectories();
+  const [selected, setSelected] = useState<string | null>(null);
+  const setDirectory = useCallback((value: string) => setSelected(value), []);
+  return [selected ?? defaultDirectory, setDirectory, ready] as const;
 }

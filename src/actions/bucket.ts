@@ -26,19 +26,42 @@ export const bucket = {
       prefix: z.string().optional(),
     }),
     handler: async (input) => {
-      const data = await env.bucket.list({
-        limit: input.limit ?? 20,
-        cursor: input.cursor,
-        prefix: normalizePrefix(input.prefix),
-      })
+      const limit = input.limit ?? 20;
+      const prefix = normalizePrefix(input.prefix);
+      const objects: Array<{
+        key: string;
+        size: number;
+        uploaded: Date;
+      }> = [];
+      let cursor = input.cursor;
+      let nextCursor: string | undefined;
+
+      // With a delimiter, a page can contain only subdirectory prefixes and
+      // no files, so keep paging until some files are collected.
+      do {
+        const data = await env.bucket.list({
+          limit: Math.max(1, limit - objects.length),
+          cursor,
+          prefix,
+          delimiter: '/',
+        });
+        for (const item of data.objects) {
+          // Folder placeholders (e.g. "default/") are not real files
+          if (item.key.endsWith('/') && item.size === 0) continue;
+          objects.push({
+            key: item.key,
+            size: item.size,
+            uploaded: item.uploaded,
+          });
+        }
+        nextCursor = data.truncated ? data.cursor : undefined;
+        cursor = nextCursor;
+      } while (cursor && objects.length < limit);
+
       return {
-        objects: data.objects.map(item => ({
-          key: item.key,
-          size: item.size,
-          uploaded: item.uploaded
-        })),
-        cursor: data.truncated ? data.cursor : undefined
-      }
+        objects,
+        cursor: nextCursor,
+      };
     }
   }),
   directories: defineAction({

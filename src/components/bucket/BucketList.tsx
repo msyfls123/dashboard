@@ -12,7 +12,10 @@ import { useCallback, useEffect, useMemo, useRef, useState } from "react";
 
 import { DirectoryPicker } from "@/components/bucket/DirectoryPicker";
 
-import { useBucketDirectories } from "@/components/bucket/directories-context";
+import {
+  useBucketDirectories,
+  useDirectorySelection,
+} from "@/components/bucket/directories-context";
 import { Button } from "@/components/ui/button";
 import { Checkbox } from "@/components/ui/checkbox";
 import { Input } from "@/components/ui/input";
@@ -98,7 +101,7 @@ function UploadedTime({ uploaded }: { uploaded?: Date }) {
 
 export const BucketList = () => {
   const { notifyPrefixUsed } = useBucketDirectories();
-  const [prefix, setPrefix] = useState("/");
+  const [prefix, setPrefix, directoriesReady] = useDirectorySelection();
   const [cursor, setCursor] = useState<string | undefined>();
   const [list, setList] = useState<Partial<R2Object>[]>([]);
   const [loading, setLoading] = useState(false);
@@ -106,7 +109,7 @@ export const BucketList = () => {
   const [notice, setNotice] = useState<string | null>(null);
   const [reloadKey, setReloadKey] = useState(0);
   const [selectedKeys, setSelectedKeys] = useState<Set<string>>(new Set());
-  const [moveTarget, setMoveTarget] = useState("/");
+  const [moveTarget, setMoveTarget] = useDirectorySelection();
   const [moving, setMoving] = useState(false);
   const [filter, setFilter] = useState("");
   const [sort, setSort] = useState<SortState>({ key: "key", direction: "asc" });
@@ -145,6 +148,7 @@ export const BucketList = () => {
   }, []);
 
   useEffect(() => {
+    if (!directoriesReady) return;
     let cancelled = false;
     const requestId = ++requestRef.current;
     setLoading(true);
@@ -178,7 +182,7 @@ export const BucketList = () => {
     return () => {
       cancelled = true;
     };
-  }, [prefix, reloadKey]);
+  }, [directoriesReady, prefix, reloadKey]);
 
   useEffect(() => {
     const available = new Set(
@@ -334,7 +338,7 @@ export const BucketList = () => {
           onChange={handlePrefixChange}
           className="w-52"
         />
-        <Button onClick={handleRefresh} disabled={loading}>
+        <Button onClick={handleRefresh} disabled={loading || !directoriesReady}>
           <RefreshCcw />
           Refresh List
         </Button>
@@ -479,7 +483,7 @@ export const BucketList = () => {
                   colSpan={4}
                   className="h-24 bg-white text-center text-muted-foreground dark:bg-background"
                 >
-                  {loading
+                  {loading || !directoriesReady
                     ? "加载中..."
                     : list.length === 0
                       ? "当前目录暂无对象"
