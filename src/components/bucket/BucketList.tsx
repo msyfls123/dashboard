@@ -1,5 +1,13 @@
 import { actions } from "astro:actions";
-import { Download, MoveRight, RefreshCcw, X } from "lucide-react";
+import {
+  ArrowDown,
+  ArrowUp,
+  ChevronsUpDown,
+  Download,
+  MoveRight,
+  RefreshCcw,
+  X,
+} from "lucide-react";
 import { useCallback, useEffect, useMemo, useRef, useState } from "react";
 
 import { DirectoryPicker } from "@/components/bucket/DirectoryPicker";
@@ -40,6 +48,41 @@ function BreakableKey({ value }: { value: string }) {
   );
 }
 
+type SortKey = "key" | "size" | "uploaded";
+type SortState = { key: SortKey; direction: "asc" | "desc" };
+
+function SortButton({
+  label,
+  sortKey,
+  sort,
+  onSort,
+}: {
+  label: string;
+  sortKey: SortKey;
+  sort: SortState;
+  onSort: (key: SortKey) => void;
+}) {
+  const active = sort.key === sortKey;
+  const Icon = !active
+    ? ChevronsUpDown
+    : sort.direction === "asc"
+      ? ArrowUp
+      : ArrowDown;
+  return (
+    <button
+      type="button"
+      onClick={() => onSort(sortKey)}
+      className={cn(
+        "inline-flex cursor-pointer items-center gap-1 rounded-sm font-medium transition-colors outline-none hover:text-foreground focus-visible:ring-2 focus-visible:ring-ring/50",
+        !active && "text-muted-foreground",
+      )}
+    >
+      {label}
+      <Icon className={cn("size-4", !active && "opacity-50")} />
+    </button>
+  );
+}
+
 function UploadedTime({ uploaded }: { uploaded?: Date }) {
   if (!uploaded) return <span>-</span>;
   const text = uploaded.toLocaleString();
@@ -66,13 +109,40 @@ export const BucketList = () => {
   const [moveTarget, setMoveTarget] = useState("/");
   const [moving, setMoving] = useState(false);
   const [filter, setFilter] = useState("");
+  const [sort, setSort] = useState<SortState>({ key: "key", direction: "asc" });
   const requestRef = useRef(0);
 
   const filteredList = useMemo(() => {
     const query = filter.trim().toLowerCase();
-    if (!query) return list;
-    return list.filter((item) => item.key?.toLowerCase().includes(query));
-  }, [filter, list]);
+    const items = query
+      ? list.filter((item) => item.key?.toLowerCase().includes(query))
+      : list;
+    const direction = sort.direction === "asc" ? 1 : -1;
+    return [...items].sort((a, b) => {
+      let diff = 0;
+      if (sort.key === "key") {
+        diff = (a.key ?? "").localeCompare(b.key ?? "");
+      } else if (sort.key === "size") {
+        diff = (a.size ?? -1) - (b.size ?? -1);
+      } else {
+        diff =
+          (a.uploaded ? new Date(a.uploaded).getTime() : 0) -
+          (b.uploaded ? new Date(b.uploaded).getTime() : 0);
+      }
+      if (diff === 0 && sort.key !== "key") {
+        diff = (a.key ?? "").localeCompare(b.key ?? "");
+      }
+      return diff * direction;
+    });
+  }, [filter, list, sort]);
+
+  const handleSort = useCallback((key: SortKey) => {
+    setSort((prev) =>
+      prev.key === key
+        ? { key, direction: prev.direction === "asc" ? "desc" : "asc" }
+        : { key, direction: "asc" },
+    );
+  }, []);
 
   useEffect(() => {
     let cancelled = false;
@@ -334,6 +404,13 @@ export const BucketList = () => {
                   "sticky left-0 z-20 w-[45%] min-w-45 after:absolute after:inset-y-0 after:right-0 after:w-px after:bg-border",
                   columnBackground(0),
                 )}
+                aria-sort={
+                  sort.key === "key"
+                    ? sort.direction === "asc"
+                      ? "ascending"
+                      : "descending"
+                    : "none"
+                }
               >
                 <div className="flex items-center gap-2">
                   <Checkbox
@@ -343,11 +420,48 @@ export const BucketList = () => {
                     aria-label="选择全部"
                     disabled={list.length === 0}
                   />
-                  <span>Key</span>
+                  <SortButton
+                    label="Key"
+                    sortKey="key"
+                    sort={sort}
+                    onSort={handleSort}
+                  />
                 </div>
               </TableHead>
-              <TableHead className={columnBackground(1)}>Size</TableHead>
-              <TableHead className={columnBackground(2)}>Uploaded</TableHead>
+              <TableHead
+                className={columnBackground(1)}
+                aria-sort={
+                  sort.key === "size"
+                    ? sort.direction === "asc"
+                      ? "ascending"
+                      : "descending"
+                    : "none"
+                }
+              >
+                <SortButton
+                  label="Size"
+                  sortKey="size"
+                  sort={sort}
+                  onSort={handleSort}
+                />
+              </TableHead>
+              <TableHead
+                className={columnBackground(2)}
+                aria-sort={
+                  sort.key === "uploaded"
+                    ? sort.direction === "asc"
+                      ? "ascending"
+                      : "descending"
+                    : "none"
+                }
+              >
+                <SortButton
+                  label="Uploaded"
+                  sortKey="uploaded"
+                  sort={sort}
+                  onSort={handleSort}
+                />
+              </TableHead>
               <TableHead
                 className={cn(
                   "sticky right-0 z-20 text-left before:absolute before:inset-y-0 before:left-0 before:w-px before:bg-border",
