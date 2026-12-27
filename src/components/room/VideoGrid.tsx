@@ -163,8 +163,8 @@ function VideoTile({
       }`}
       style={{ aspectRatio: videoAspectRatioCss(aspectRatio) }}
     >
-      {showVideo && tile.stream ? (
-        <div className="absolute inset-0">
+      {tile.stream ? (
+        <div className={showVideo ? "absolute inset-0" : "hidden"}>
           <VideoSurface
             stream={tile.stream}
             muted={tile.isLocal || tile.muted}
