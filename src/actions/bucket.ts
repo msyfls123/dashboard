@@ -1,17 +1,35 @@
-import { defineAction } from 'astro:actions';
+import {
+  ActionError,
+  defineAction,
+  type ActionAPIContext,
+} from 'astro:actions';
 import { z } from 'astro/zod';
 import { env } from "cloudflare:workers";
+import { directoryToPrefix, getDirectoryDepthError, normalizeDirectory, normalizePrefix } from '@/lib/bucket';
+
+function requireUser(context: ActionAPIContext) {
+  const user = context.locals.user;
+  if (!user) {
+    throw new ActionError({
+      code: 'UNAUTHORIZED',
+      message: '请先登录',
+    });
+  }
+  return user;
+}
 
 export const bucket = {
   list: defineAction({
     input: z.object({
       limit: z.number().optional(),
       cursor: z.string().optional(),
+      prefix: z.string().optional(),
     }),
     handler: async (input) => {
       const data = await env.bucket.list({
         limit: input.limit ?? 20,
-        cursor: input.cursor
+        cursor: input.cursor,
+        prefix: normalizePrefix(input.prefix),
       })
       return {
         objects: data.objects.map(item => ({
@@ -22,5 +40,104 @@ export const bucket = {
         cursor: data.truncated ? data.cursor : undefined
       }
     }
+  }),
+  directories: defineAction({
+    handler: async () => {
+      const directories = new Set<string>(['/']);
+      let cursor: string | undefined;
+      do {
+        const data = await env.bucket.list({
+          delimiter: '/',
+          limit: 1000,
+          cursor,
+        });
+        for (const item of data.delimitedPrefixes ?? []) {
+          const prefix = normalizePrefix(item);
+          if (prefix) directories.add(`/${prefix}`);
+        }
+        cursor = data.truncated ? data.cursor : undefined;
+      } while (cursor);
+
+      return {
+        directories: Array.from(directories).sort((a, b) => {
+          if (a === '/') return -1;
+          if (b === '/') return 1;
+          return a.localeCompare(b);
+        }),
+      };
+    },
+  }),
+  exists: defineAction({
+    input: z.object({
+      prefix: z.string(),
+    }),
+    handler: async ({ prefix }) => {
+      const normalized = normalizePrefix(prefix);
+      if (!normalized) return { exists: true };
+      const data = await env.bucket.list({
+        prefix: normalized,
+        limit: 1,
+      });
+      return { exists: data.objects.length > 0 };
+    },
+  }),
+  move: defineAction({
+    input: z.object({
+      keys: z.array(z.string().min(1)).min(1).max(100),
+      prefix: z.string().max(1024),
+    }),
+    handler: async (input, context) => {
+      requireUser(context);
+      const targetDirectory = normalizeDirectory(input.prefix);
+      const depthError = getDirectoryDepthError(targetDirectory);
+      if (depthError) {
+        throw new ActionError({
+          code: 'BAD_REQUEST',
+          message: depthError,
+        });
+      }
+      const targetPrefix = directoryToPrefix(targetDirectory);
+      const moved: string[] = [];
+      const failed: Array<{ key: string; error: string }> = [];
+      const keys = Array.from(new Set(input.keys));
+
+      for (const key of keys) {
+        const name = key.slice(key.lastIndexOf('/') + 1);
+        if (!name) {
+          failed.push({ key, error: '无效的对象 key' });
+          continue;
+        }
+        const destination = `${targetPrefix}${name}`;
+        if (destination === key) {
+          moved.push(destination);
+          continue;
+        }
+        try {
+          const object = await env.bucket.get(key);
+          if (!object) {
+            failed.push({ key, error: '对象不存在' });
+            continue;
+          }
+          const existing = await env.bucket.head(destination);
+          if (existing) {
+            failed.push({ key, error: '目标对象已存在' });
+            continue;
+          }
+          await env.bucket.put(destination, object.body, {
+            httpMetadata: object.httpMetadata,
+            customMetadata: object.customMetadata,
+          });
+          await env.bucket.delete(key);
+          moved.push(destination);
+        } catch (err) {
+          failed.push({
+            key,
+            error: err instanceof Error ? err.message : '移动失败',
+          });
+        }
+      }
+
+      return { moved, failed, targetPrefix };
+    },
   }),
 }

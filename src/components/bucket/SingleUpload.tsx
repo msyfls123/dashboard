@@ -1,0 +1,139 @@
+import { actions } from "astro:actions";
+import { useEffect, useEffectEvent, useMemo, useState } from "react";
+import { from, lastValueFrom, mergeMap, toArray } from "rxjs";
+
+import { Button } from "@/components/ui/button";
+import { cn } from "@/utils/shadcn";
+
+interface SingleUploadProps {
+  file: File;
+  prefix?: string;
+  onDelete: () => void;
+  onCompleted?: () => void;
+}
+
+enum Status {
+  Idle = "idle",
+  Created = "created",
+  Uploading = "uploading",
+  Completed = "completed",
+  Aborted = "aborted",
+  Error = "error",
+}
+
+const CHUNK_SIZE = 5 * 1024 * 1024;
+const MAX_CONCURRENT_PARTS = 3;
+
+export const SingleUpload = ({
+  file,
+  prefix,
+  onDelete,
+  onCompleted,
+}: SingleUploadProps) => {
+  const chunkLength = useMemo(
+    () => Math.ceil(file.size / CHUNK_SIZE),
+    [file],
+  );
+  const key = useMemo(
+    () => (prefix ? prefix + file.name : file.name),
+    [file, prefix],
+  );
+  const [status, setStatus] = useState(Status.Idle);
+  const [uploadedCount, setUploadedCount] = useState<number>(0);
+
+  const handleUpload = useEffectEvent(async () => {
+    const uploadInit = await actions.upload.create({
+      key,
+      contentType: file.type,
+    });
+    if (!uploadInit.data?.uploadId) {
+      setStatus(Status.Error);
+      return;
+    }
+    setStatus(Status.Created);
+    const { uploadId } = uploadInit.data;
+
+    const uploadPart = async (index: number): Promise<R2UploadedPart> => {
+      const slicedBlob = file.slice(
+        index * CHUNK_SIZE,
+        (index + 1) * CHUNK_SIZE,
+      );
+      const formData = new FormData();
+      formData.append("key", key);
+      formData.append("uploadId", uploadId);
+      formData.append("partNumber", String(index + 1));
+      formData.append("file", slicedBlob, key);
+
+      const uploadedPart = await actions.upload.part(formData);
+      if (!uploadedPart.data?.etag) {
+        throw new Error(`Part ${index + 1} upload failed`);
+      }
+      setUploadedCount((prev) => prev + 1);
+      return uploadedPart.data;
+    };
+
+    setStatus(Status.Uploading);
+    setUploadedCount(0);
+
+    let parts: R2UploadedPart[];
+    try {
+      parts = await lastValueFrom(
+        from(Array.from({ length: chunkLength }, (_, index) => index)).pipe(
+          mergeMap((index) => from(uploadPart(index)), MAX_CONCURRENT_PARTS),
+          toArray(),
+        ),
+      );
+    } catch (err) {
+      console.error("Upload failed", err);
+      setStatus(Status.Error);
+      return;
+    }
+    parts.sort((a, b) => a.partNumber - b.partNumber);
+
+    const result = await actions.upload.complete({
+      uploadId,
+      key,
+      parts,
+    });
+    if (result.data) {
+      setStatus(Status.Completed);
+      onCompleted?.();
+    } else {
+      setStatus(Status.Error);
+    }
+  });
+
+  useEffect(() => {
+    handleUpload();
+  }, [file]);
+
+  return (
+    <div className="p-3 rounded border bg-white dark:bg-background">
+      <h3 className="text-lg">
+        <span
+          className={cn(
+            "inline-block align-baseline mb-0.5 mr-2 rounded-full size-3",
+            status === Status.Idle && "bg-cyan-500",
+            status === Status.Uploading && "bg-amber-400",
+            status === Status.Error && "bg-rose-600",
+            status === Status.Completed && "bg-green-500",
+          )}
+        ></span>
+        <span className="break-all">{key}</span>
+      </h3>
+      <div className="flex flex-col mt-2 pt-2 border-t border-t-sky-800 border-dashed">
+        <p>Status: {status}</p>
+        <p>
+          {uploadedCount} / {chunkLength}
+        </p>
+        <Button
+          variant="destructive"
+          onClick={onDelete}
+          disabled={[Status.Created, Status.Uploading].includes(status)}
+        >
+          Delete
+        </Button>
+      </div>
+    </div>
+  );
+};

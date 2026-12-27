@@ -1,15 +1,22 @@
 ---
 import Layout from "../../layouts/Layout.astro";
+import { BucketPage } from "../../components/bucket/BucketPage";
+import { NAV_LINKS } from "../../consts/nav";
 
-import { BucketList } from "../../components/BucketList";
-import { MultipartUpload } from "../../components/MultipartUpload";
+// Read the shared session cookie per request instead of prerendering.
+export const prerender = false;
+
+const user = Astro.locals.user;
 
 Astro.locals.title = "Bucket";
 ---
 
 <Layout>
-    <div class="px-8 py-15">
-        <MultipartUpload client:load />
-        <BucketList client:load />
-    </div>
+    <BucketPage
+        client:load
+        links={NAV_LINKS}
+        user={user ? { email: user.email } : null}
+        returnTo={Astro.url.href}
+        versionId={Astro.locals.versionId}
+    />
 </Layout>
