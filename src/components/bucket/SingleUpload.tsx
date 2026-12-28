@@ -3,6 +3,14 @@ import { useEffect, useEffectEvent, useMemo, useState } from "react";
 import { from, lastValueFrom, mergeMap, toArray } from "rxjs";
 
 import { Button } from "@/components/ui/button";
+import {
+  Item,
+  ItemActions,
+  ItemContent,
+  ItemDescription,
+  ItemMedia,
+  ItemTitle,
+} from "@/components/ui/item";
 import { cn } from "@/utils/shadcn";
 
 interface SingleUploadProps {
@@ -140,32 +148,37 @@ export const SingleUpload = ({
   }, [file]);
 
   return (
-    <div className="p-3 rounded border bg-white dark:bg-background">
-      <h3 className="text-lg">
+    <Item variant="outline" size="sm" className="bg-white dark:bg-background">
+      <ItemMedia>
         <span
           className={cn(
-            "inline-block align-baseline mb-0.5 mr-2 rounded-full size-3",
+            "inline-block size-3 rounded-full",
             status === Status.Idle && "bg-cyan-500",
             status === Status.Uploading && "bg-amber-400",
             status === Status.Error && "bg-rose-600",
             status === Status.Completed && "bg-green-500",
           )}
-        ></span>
-        <span className="break-all">{key}</span>
-      </h3>
-      <div className="flex flex-col mt-2 pt-2 border-t border-t-sky-800 border-dashed">
-        <p>Status: {status}</p>
-        <p>
-          {uploadedCount} / {chunkLength}
-        </p>
+        />
+      </ItemMedia>
+      <ItemContent>
+        <ItemTitle className="break-all">{key}</ItemTitle>
+        <ItemDescription className="flex flex-wrap gap-x-2">
+          <span>Status: {status}</span>
+          <span>
+            {uploadedCount} / {chunkLength}
+          </span>
+        </ItemDescription>
+      </ItemContent>
+      <ItemActions>
         <Button
           variant="destructive"
+          size="sm"
           onClick={onDelete}
           disabled={[Status.Created, Status.Uploading].includes(status)}
         >
           Delete
         </Button>
-      </div>
-    </div>
+      </ItemActions>
+    </Item>
   );
 };

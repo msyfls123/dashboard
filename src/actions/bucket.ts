@@ -104,6 +104,73 @@ export const bucket = {
       return { exists: data.objects.length > 0 };
     },
   }),
+  rename: defineAction({
+    input: z.object({
+      key: z.string().min(1).max(1024),
+      newKey: z.string().min(1).max(1024),
+    }),
+    handler: async ({ key, newKey }, context) => {
+      requireUser(context);
+      const sourceSlash = key.lastIndexOf('/');
+      const sourcePrefix = sourceSlash === -1 ? '' : key.slice(0, sourceSlash + 1);
+      const targetSlash = newKey.lastIndexOf('/');
+      const targetPrefix = targetSlash === -1 ? '' : newKey.slice(0, targetSlash + 1);
+      if (sourcePrefix !== targetPrefix) {
+        throw new ActionError({
+          code: 'BAD_REQUEST',
+          message: '不能修改目录前缀',
+        });
+      }
+      const name = newKey.slice(targetPrefix.length);
+      if (!name || name.includes('/')) {
+        throw new ActionError({
+          code: 'BAD_REQUEST',
+          message: '文件名无效',
+        });
+      }
+      if (newKey === key) return { key: newKey };
+
+      const object = await env.bucket.get(key);
+      if (!object) {
+        throw new ActionError({
+          code: 'NOT_FOUND',
+          message: '对象不存在',
+        });
+      }
+
+      let written: R2Object | null;
+      try {
+        written = await env.bucket.put(newKey, object.body, {
+          httpMetadata: object.httpMetadata,
+          customMetadata: object.customMetadata,
+          onlyIf: { etagDoesNotMatch: '*' },
+        });
+      } catch (err) {
+        await object.body.cancel().catch(() => {});
+        throw new ActionError({
+          code: 'INTERNAL_SERVER_ERROR',
+          message: err instanceof Error ? err.message : '重命名失败',
+        });
+      }
+      if (!written) {
+        await object.body.cancel().catch(() => {});
+        throw new ActionError({
+          code: 'CONFLICT',
+          message: `目标文件已存在：${newKey}`,
+        });
+      }
+
+      try {
+        await env.bucket.delete(key);
+      } catch (err) {
+        throw new ActionError({
+          code: 'INTERNAL_SERVER_ERROR',
+          message: `已复制到 ${newKey}，但删除原文件失败：${err instanceof Error ? err.message : '未知错误'}`,
+        });
+      }
+      return { key: newKey };
+    },
+  }),
   move: defineAction({
     input: z.object({
       keys: z.array(z.string().min(1)).min(1).max(100),

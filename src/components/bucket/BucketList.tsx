@@ -5,12 +5,14 @@ import {
   ChevronsUpDown,
   Download,
   MoveRight,
+  Pencil,
   RefreshCcw,
   X,
 } from "lucide-react";
 import { useCallback, useEffect, useMemo, useRef, useState } from "react";
 
 import { DirectoryPicker } from "@/components/bucket/DirectoryPicker";
+import { RenameDialog } from "@/components/bucket/RenameDialog";
 
 import {
   useBucketDirectories,
@@ -36,7 +38,7 @@ import { displaySize } from "@/utils/file";
 function BreakableKey({ value }: { value: string }) {
   const segments = value.split("/");
   return (
-    <span className="min-w-0 flex-1 wrap-break-word">
+    <span className="min-w-0 flex-1 wrap-break-word break-all md:[word-break:normal]">
       {segments.map((segment, index) => (
         <span key={index}>
           {segment}
@@ -101,7 +103,9 @@ function UploadedTime({ uploaded }: { uploaded?: Date }) {
 
 export const BucketList = () => {
   const { directories, notifyPrefixUsed } = useBucketDirectories();
-  const [prefix, setPrefix, directoriesReady] = useDirectorySelection();
+  const [prefix, setPrefix, directoriesReady] = useDirectorySelection({
+    queryParam: "prefix",
+  });
   const [cursor, setCursor] = useState<string | undefined>();
   const [list, setList] = useState<Partial<R2Object>[]>([]);
   const [loading, setLoading] = useState(false);
@@ -111,6 +115,7 @@ export const BucketList = () => {
   const [selectedKeys, setSelectedKeys] = useState<Set<string>>(new Set());
   const [moveTarget, setMoveTarget] = useDirectorySelection();
   const [moving, setMoving] = useState(false);
+  const [renamingKey, setRenamingKey] = useState<string | null>(null);
   const [filter, setFilter] = useState("");
   const [sort, setSort] = useState<SortState>({ key: "key", direction: "asc" });
   const requestRef = useRef(0);
@@ -146,6 +151,19 @@ export const BucketList = () => {
         : { key, direction: "asc" },
     );
   }, []);
+
+  useEffect(() => {
+    if (!directoriesReady) return;
+    const params = new URLSearchParams(window.location.search);
+    if (params.get("prefix") === prefix) return;
+    params.set("prefix", prefix);
+    const query = params.toString().replace(/%2F/gi, "/");
+    window.history.replaceState(
+      window.history.state,
+      "",
+      `${window.location.pathname}?${query}${window.location.hash}`,
+    );
+  }, [directoriesReady, prefix]);
 
   useEffect(() => {
     if (!directoriesReady) return;
@@ -319,6 +337,23 @@ export const BucketList = () => {
     }
   }, [moveTarget, moving, notifyPrefixUsed, selectedKeys]);
 
+  const handleRenamed = useCallback((oldKey: string, newKey: string) => {
+    setList((prev) =>
+      prev.map((item) =>
+        item.key === oldKey ? { ...item, key: newKey } : item,
+      ),
+    );
+    setSelectedKeys((prev) => {
+      if (!prev.has(oldKey)) return prev;
+      const next = new Set(prev);
+      next.delete(oldKey);
+      next.add(newKey);
+      return next;
+    });
+    setError(null);
+    setNotice(`已将 ${oldKey} 重命名为 ${newKey}`);
+  }, []);
+
   const allSelected =
     filteredList.length > 0 &&
     filteredList.every(
@@ -332,6 +367,7 @@ export const BucketList = () => {
 
   return (
     <div className="max-w-250 space-y-5">
+      <div className="sticky top-0 z-40 -mx-4 space-y-3 bg-background/95 px-4 py-2 backdrop-blur md:static md:mx-0 md:space-y-5 md:bg-transparent md:p-0 md:backdrop-blur-none">
       <div className="flex flex-wrap items-end gap-3">
         <DirectoryPicker
           value={prefix}
@@ -378,6 +414,7 @@ export const BucketList = () => {
           </>
         ) : null}
       </div>
+      </div>
 
       {error ? (
         <div className="rounded-md border border-destructive/30 bg-white px-3 py-2 text-sm text-destructive">
@@ -400,12 +437,12 @@ export const BucketList = () => {
 
       <div className={cursor ? "relative mb-5" : "relative"}>
         <div className="rounded-lg border bg-white dark:bg-background">
-          <Table>
+          <Table className="table-fixed min-w-120 md:min-w-0">
           <TableHeader>
             <TableRow>
               <TableHead
                 className={cn(
-                  "sticky left-0 z-20 w-[45%] min-w-45 after:absolute after:inset-y-0 after:right-0 after:w-px after:bg-border",
+                  "sticky left-0 z-20 w-[35vw] min-w-0 after:absolute after:inset-y-0 after:right-0 after:w-px after:bg-border md:w-[45%] md:min-w-45",
                   columnBackground(0),
                 )}
                 aria-sort={
@@ -468,7 +505,7 @@ export const BucketList = () => {
               </TableHead>
               <TableHead
                 className={cn(
-                  "sticky right-0 z-20 text-left before:absolute before:inset-y-0 before:left-0 before:w-px before:bg-border",
+                  "sticky right-0 z-20 w-28 text-left before:absolute before:inset-y-0 before:left-0 before:w-px before:bg-border md:w-44 lg:w-56",
                   columnBackground(3),
                 )}
               >
@@ -502,11 +539,11 @@ export const BucketList = () => {
                   >
                     <TableCell
                       className={cn(
-                        "sticky left-0 z-10 min-w-45 max-w-md whitespace-normal group-hover:bg-muted group-data-[state=selected]:bg-muted after:absolute after:inset-y-0 after:right-0 after:w-px after:bg-border",
+                        "sticky left-0 z-10 min-w-0 whitespace-normal group-hover:bg-muted group-data-[state=selected]:bg-muted after:absolute after:inset-y-0 after:right-0 after:w-px after:bg-border",
                         columnBackground(0),
                       )}
                     >
-                      <div className="flex items-start gap-2">
+                      <div className="flex items-start gap-2 pr-2">
                         <Checkbox
                           checked={selected}
                           onCheckedChange={(checked) =>
@@ -532,21 +569,33 @@ export const BucketList = () => {
                         columnBackground(3),
                       )}
                     >
-                      <Button
-                        render={
-                          <a
-                            href={`https://cdn-common.ebichu.cc/${key}`}
-                            target="_blank"
-                            rel="noreferrer"
-                            aria-label={`下载 ${key}`}
-                          />
-                        }
-                        variant="outline"
-                        className="size-10 p-0 md:h-8 md:w-auto md:px-2.5"
-                      >
-                        <Download className="size-5 md:size-4" />
-                        <span className="hidden md:inline">Download</span>
-                      </Button>
+                      <div className="flex items-center gap-1">
+                        <Button
+                          render={
+                            <a
+                              href={`https://cdn-common.ebichu.cc/${key}`}
+                              target="_blank"
+                              rel="noreferrer"
+                              aria-label={`下载 ${key}`}
+                            />
+                          }
+                          variant="outline"
+                          className="size-10 p-0 md:h-8 md:w-auto md:px-2.5"
+                        >
+                          <Download className="size-5 md:size-4" />
+                          <span className="hidden md:inline">Download</span>
+                        </Button>
+                        <Button
+                          type="button"
+                          variant="outline"
+                          onClick={() => setRenamingKey(key)}
+                          aria-label={`重命名 ${key}`}
+                          className="size-10 p-0 md:h-8 md:w-auto md:px-2.5"
+                        >
+                          <Pencil className="size-5 md:size-4" />
+                          <span className="hidden lg:inline">Rename</span>
+                        </Button>
+                      </div>
                     </TableCell>
                   </TableRow>
                 );
@@ -569,6 +618,18 @@ export const BucketList = () => {
           </div>
         ) : null}
       </div>
+
+      <RenameDialog
+        open={renamingKey !== null}
+        originalKey={renamingKey ?? ""}
+        onOpenChange={(open) => {
+          if (!open) setRenamingKey(null);
+        }}
+        onRenamed={(newKey) => {
+          if (renamingKey) handleRenamed(renamingKey, newKey);
+          setRenamingKey(null);
+        }}
+      />
     </div>
   );
 };

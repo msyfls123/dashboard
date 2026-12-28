@@ -28,7 +28,9 @@ export const MultipartUpload = () => {
   const { notifyPrefixUsed } = useBucketDirectories();
   const fileRef = useRef<HTMLInputElement | null>(null);
   const dragDepthRef = useRef(0);
-  const [directory, setDirectory, directoriesReady] = useDirectorySelection();
+  const [directory, setDirectory, directoriesReady] = useDirectorySelection({
+    queryParam: "prefix",
+  });
   const [directoryError, setDirectoryError] = useState<string | null>(null);
   const [waitingFiles, setWaitingFiles] = useState<File[]>([]);
   const [uploadItems, setUploadItems] = useState<UploadItem[]>([]);
@@ -132,6 +134,7 @@ export const MultipartUpload = () => {
   return (
     <div className="flex flex-col items-start gap-4 mb-10 pb-10 border-b border-b-blue-600 w-full max-w-250">
       <div className="flex w-full flex-wrap items-end gap-3">
+        <span className="leading-9 text-sm text-slate-600">上传到</span>
         <DirectoryPicker
           value={directory}
           onChange={setDirectory}
@@ -198,7 +201,7 @@ export const MultipartUpload = () => {
         ) : null}
       </div>
 
-      <ul className="max-w-250 grid grid-cols-2 md:grid-cols-4 gap-8">
+      <ul className="max-w-250 grid w-full grid-cols-1 gap-4 md:grid-cols-4 md:gap-8">
         {uploadItems.map((item) => (
           <li key={item.id}>
             <SingleUpload

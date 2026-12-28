@@ -137,12 +137,24 @@ export function useBucketDirectories(): BucketDirectoriesContextValue {
 }
 
 /**
- * Directory selection that follows the preferred default directory until the
- * user explicitly picks one. While directories are still loading this is "/".
+ * Directory selection that follows a valid URL query prefix or the preferred
+ * default directory until the user explicitly picks one. While directories are
+ * still loading this is "/".
  */
-export function useDirectorySelection() {
-  const { defaultDirectory, ready } = useBucketDirectories();
+export function useDirectorySelection(options?: { queryParam?: string }) {
+  const { directories, defaultDirectory, ready } = useBucketDirectories();
   const [selected, setSelected] = useState<string | null>(null);
+  const [queryDirectory] = useState<string | null>(() => {
+    const param = options?.queryParam;
+    if (!param || typeof window === "undefined") return null;
+    const raw = new URLSearchParams(window.location.search).get(param);
+    return raw ? normalizeDirectory(raw) : null;
+  });
   const setDirectory = useCallback((value: string) => setSelected(value), []);
-  return [selected ?? defaultDirectory, setDirectory, ready] as const;
+  const directory =
+    selected ??
+    (ready && queryDirectory && directories.includes(queryDirectory)
+      ? queryDirectory
+      : defaultDirectory);
+  return [directory, setDirectory, ready] as const;
 }
