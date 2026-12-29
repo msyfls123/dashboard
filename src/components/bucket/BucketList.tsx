@@ -13,6 +13,7 @@ import { useCallback, useEffect, useMemo, useRef, useState } from "react";
 
 import { DirectoryPicker } from "@/components/bucket/DirectoryPicker";
 import { RenameDialog } from "@/components/bucket/RenameDialog";
+import { useBucketUploads } from "@/components/bucket/uploads-context";
 
 import {
   useBucketDirectories,
@@ -31,7 +32,7 @@ import {
   TableRow,
 } from "@/components/ui/table";
 import { LIST_LIMIT } from "@/consts";
-import { directoryToPrefix, normalizeDirectory } from "@/lib/bucket";
+import { directoryToPrefix, keyToDirectory, normalizeDirectory } from "@/lib/bucket";
 import { cn } from "@/utils/shadcn";
 import { displaySize } from "@/utils/file";
 
@@ -103,6 +104,12 @@ function UploadedTime({ uploaded }: { uploaded?: Date }) {
 
 export const BucketList = () => {
   const { directories, notifyPrefixUsed } = useBucketDirectories();
+  const {
+    recentUploads,
+    removeRecentUploads,
+    renameRecentUpload,
+    clearRecentUploads,
+  } = useBucketUploads();
   const [prefix, setPrefix, directoriesReady] = useDirectorySelection({
     queryParam: "prefix",
   });
@@ -120,13 +127,40 @@ export const BucketList = () => {
   const [sort, setSort] = useState<SortState>({ key: "key", direction: "asc" });
   const requestRef = useRef(0);
 
+  const pinnedUploads = useMemo(() => {
+    const loadedKeys = new Set(
+      list
+        .map((item) => item.key)
+        .filter((key): key is string => Boolean(key)),
+    );
+    return recentUploads
+      .filter(
+        (item) =>
+          keyToDirectory(item.key) === prefix && !loadedKeys.has(item.key),
+      )
+      .map((item) => ({
+        key: item.key,
+        size: item.size,
+        uploaded: item.uploaded,
+      }));
+  }, [list, prefix, recentUploads]);
+
   const filteredList = useMemo(() => {
     const query = filter.trim().toLowerCase();
-    const items = query
-      ? list.filter((item) => item.key?.toLowerCase().includes(query))
-      : list;
+    const items = [...pinnedUploads, ...list].filter(
+      (item) => !query || item.key?.toLowerCase().includes(query),
+    );
+    const pinOrder = new Map(
+      pinnedUploads.map((item, index) => [item.key, index]),
+    );
     const direction = sort.direction === "asc" ? 1 : -1;
     return [...items].sort((a, b) => {
+      const aPin = pinOrder.get(a.key ?? "");
+      const bPin = pinOrder.get(b.key ?? "");
+      if (aPin !== undefined || bPin !== undefined) {
+        if (aPin !== undefined && bPin !== undefined) return aPin - bPin;
+        return aPin !== undefined ? -1 : 1;
+      }
       let diff = 0;
       if (sort.key === "key") {
         diff = (a.key ?? "").localeCompare(b.key ?? "");
@@ -142,7 +176,7 @@ export const BucketList = () => {
       }
       return diff * direction;
     });
-  }, [filter, list, sort]);
+  }, [filter, list, pinnedUploads, sort]);
 
   const handleSort = useCallback((key: SortKey) => {
     setSort((prev) =>
@@ -204,7 +238,7 @@ export const BucketList = () => {
 
   useEffect(() => {
     const available = new Set(
-      list
+      [...list, ...pinnedUploads]
         .map((item) => item.key)
         .filter((key): key is string => Boolean(key)),
     );
@@ -218,7 +252,7 @@ export const BucketList = () => {
       }
       return changed ? next : prev;
     });
-  }, [list]);
+  }, [list, pinnedUploads]);
 
   const handlePrefixChange = useCallback(async (next: string) => {
     const normalized = normalizeDirectory(next);
@@ -230,15 +264,17 @@ export const BucketList = () => {
       }
     }
     setPrefix(normalized);
+    clearRecentUploads();
     setSelectedKeys(new Set());
     setFilter("");
     setNotice(null);
-  }, [directories, setPrefix]);
+  }, [clearRecentUploads, directories, setPrefix]);
 
   const handleRefresh = useCallback(() => {
+    clearRecentUploads();
     setNotice(null);
     setReloadKey((key) => key + 1);
-  }, []);
+  }, [clearRecentUploads]);
 
   const handleLoadMore = useCallback(async () => {
     if (!cursor || loading) return;
@@ -257,7 +293,22 @@ export const BucketList = () => {
         return;
       }
       if (data) {
-        setList((prev) => [...prev, ...data.objects]);
+        setList((prev) => {
+          const merged = new Map(
+            prev
+              .filter((item) => item.key)
+              .map((item) => [item.key!, item]),
+          );
+          for (const item of data.objects) {
+            if (item.key) merged.set(item.key, item);
+          }
+          return Array.from(merged.values());
+        });
+        removeRecentUploads(
+          data.objects
+            .map((item) => item.key)
+            .filter((key): key is string => Boolean(key)),
+        );
         setCursor(data.cursor);
       }
     } catch (err) {
@@ -268,7 +319,7 @@ export const BucketList = () => {
         setLoading(false);
       }
     }
-  }, [cursor, loading, prefix]);
+  }, [cursor, loading, prefix, removeRecentUploads]);
 
   const handleToggleAll = useCallback(
     (checked: boolean) => {
@@ -327,6 +378,7 @@ export const BucketList = () => {
       }
       setSelectedKeys(new Set(data.failed.map((item) => item.key)));
       if (data.moved.length > 0) {
+        clearRecentUploads();
         notifyPrefixUsed(target);
         setReloadKey((key) => key + 1);
       }
@@ -335,24 +387,34 @@ export const BucketList = () => {
     } finally {
       setMoving(false);
     }
-  }, [moveTarget, moving, notifyPrefixUsed, selectedKeys]);
+  }, [
+    clearRecentUploads,
+    moveTarget,
+    moving,
+    notifyPrefixUsed,
+    selectedKeys,
+  ]);
 
-  const handleRenamed = useCallback((oldKey: string, newKey: string) => {
-    setList((prev) =>
-      prev.map((item) =>
-        item.key === oldKey ? { ...item, key: newKey } : item,
-      ),
-    );
-    setSelectedKeys((prev) => {
-      if (!prev.has(oldKey)) return prev;
-      const next = new Set(prev);
-      next.delete(oldKey);
-      next.add(newKey);
-      return next;
-    });
-    setError(null);
-    setNotice(`已将 ${oldKey} 重命名为 ${newKey}`);
-  }, []);
+  const handleRenamed = useCallback(
+    (oldKey: string, newKey: string) => {
+      setList((prev) =>
+        prev.map((item) =>
+          item.key === oldKey ? { ...item, key: newKey } : item,
+        ),
+      );
+      renameRecentUpload(oldKey, newKey);
+      setSelectedKeys((prev) => {
+        if (!prev.has(oldKey)) return prev;
+        const next = new Set(prev);
+        next.delete(oldKey);
+        next.add(newKey);
+        return next;
+      });
+      setError(null);
+      setNotice(`已将 ${oldKey} 重命名为 ${newKey}`);
+    },
+    [renameRecentUpload],
+  );
 
   const allSelected =
     filteredList.length > 0 &&

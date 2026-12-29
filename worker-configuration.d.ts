@@ -13,6 +13,10 @@ interface __BaseEnv_Env {
 	COOKIE_DOMAIN: "ebichu.cc";
 	ACCESS_KEY_ID: string;
 	SECRET_ACCESS_KEY: string;
+	R2_ACCOUNT_ID: string;
+	R2_ACCESS_KEY_ID: string;
+	R2_SECRET_ACCESS_KEY: string;
+	R2_BUCKET_NAME: string;
 	HUAWEI_CLIENT_ID: string;
 	HUAWEI_CLIENT_SECRET: string;
 	TURN_SHARED_SECRET: string;
@@ -30,7 +34,7 @@ type StringifyValues<EnvType extends Record<string, unknown>> = {
 	[Binding in keyof EnvType]: EnvType[Binding] extends string ? EnvType[Binding] : string;
 };
 declare namespace NodeJS {
-	interface ProcessEnv extends StringifyValues<Pick<Cloudflare.Env, "COOKIE_DOMAIN" | "ACCESS_KEY_ID" | "SECRET_ACCESS_KEY" | "HUAWEI_CLIENT_ID" | "HUAWEI_CLIENT_SECRET" | "TURN_SHARED_SECRET">> {}
+	interface ProcessEnv extends StringifyValues<Pick<Cloudflare.Env, "COOKIE_DOMAIN" | "ACCESS_KEY_ID" | "SECRET_ACCESS_KEY" | "R2_ACCOUNT_ID" | "R2_ACCESS_KEY_ID" | "R2_SECRET_ACCESS_KEY" | "R2_BUCKET_NAME" | "HUAWEI_CLIENT_ID" | "HUAWEI_CLIENT_SECRET" | "TURN_SHARED_SECRET">> {}
 }
 declare module "*.txt" {
 	const value: string;

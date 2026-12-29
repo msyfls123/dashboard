@@ -18,6 +18,9 @@
     "required": [
       "ACCESS_KEY_ID",
       "SECRET_ACCESS_KEY",
+      "R2_ACCOUNT_ID",
+      "R2_ACCESS_KEY_ID",
+      "R2_SECRET_ACCESS_KEY",
       "HUAWEI_CLIENT_ID",
       "HUAWEI_CLIENT_SECRET",
       "TURN_SHARED_SECRET",
@@ -84,5 +87,8 @@
     // Parent domain for the shared session cookie. Set to "" to scope the
     // cookie to the current host (e.g. local/preview).
     "COOKIE_DOMAIN": "ebichu.cc",
+    // R2 bucket used for presigned S3 uploads. Local development overrides this
+    // in .dev.vars (for example to "common-dev").
+    "R2_BUCKET_NAME": "common",
   },
 }

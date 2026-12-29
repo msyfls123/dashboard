@@ -1,6 +1,7 @@
 import type { NavLink } from "@/components/AppSidebar";
 import { DashboardShell } from "@/components/DashboardShell";
 import { BucketDirectoriesProvider } from "@/components/bucket/directories-context";
+import { BucketUploadsProvider } from "@/components/bucket/uploads-context";
 import { BucketList } from "@/components/bucket/BucketList";
 import { GridBackground } from "@/components/bucket/GridBackground";
 import { MultipartUpload } from "@/components/bucket/MultipartUpload";
@@ -29,8 +30,10 @@ export function BucketPage({
       <section className="mt-8 space-y-8 md:mt-0">
         <h1 className="text-2xl font-semibold">Bucket</h1>
         <BucketDirectoriesProvider>
-          <MultipartUpload />
-          <BucketList />
+          <BucketUploadsProvider>
+            <MultipartUpload />
+            <BucketList />
+          </BucketUploadsProvider>
         </BucketDirectoriesProvider>
       </section>
     </DashboardShell>

@@ -42,6 +42,14 @@ export function joinBucketKey(directory: string, name: string): string {
 }
 
 /**
+ * Convert an R2 object key back to its UI directory (`/photos/` or `/`).
+ */
+export function keyToDirectory(key: string): string {
+  const slash = key.lastIndexOf("/");
+  return slash === -1 ? "/" : normalizeDirectory(key.slice(0, slash + 1));
+}
+
+/**
  * Normalize an arbitrary prefix coming from R2/API input into an R2 prefix.
  */
 export function normalizePrefix(prefix?: string | null): string {

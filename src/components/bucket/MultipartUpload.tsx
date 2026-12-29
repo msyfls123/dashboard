@@ -3,6 +3,7 @@ import { useCallback, useEffect, useRef, useState, type DragEvent } from "react"
 
 import { DirectoryPicker } from "@/components/bucket/DirectoryPicker";
 import { SingleUpload } from "@/components/bucket/SingleUpload";
+import { useBucketUploads } from "@/components/bucket/uploads-context";
 import {
   useBucketDirectories,
   useDirectorySelection,
@@ -26,6 +27,7 @@ interface UploadItem {
 
 export const MultipartUpload = () => {
   const { notifyPrefixUsed } = useBucketDirectories();
+  const { notifyUploaded } = useBucketUploads();
   const fileRef = useRef<HTMLInputElement | null>(null);
   const dragDepthRef = useRef(0);
   const [directory, setDirectory, directoriesReady] = useDirectorySelection({
@@ -211,6 +213,10 @@ export const MultipartUpload = () => {
               onCompleted={() => {
                 handleCompleted(item.id);
                 notifyPrefixUsed(item.prefix);
+                notifyUploaded({
+                  key: item.prefix + item.file.name,
+                  size: item.file.size,
+                });
               }}
             />
           </li>
