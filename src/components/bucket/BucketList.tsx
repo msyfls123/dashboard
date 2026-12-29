@@ -104,12 +104,8 @@ function UploadedTime({ uploaded }: { uploaded?: Date }) {
 
 export const BucketList = () => {
   const { directories, notifyPrefixUsed } = useBucketDirectories();
-  const {
-    recentUploads,
-    removeRecentUploads,
-    renameRecentUpload,
-    clearRecentUploads,
-  } = useBucketUploads();
+  const { recentUploads, renameRecentUpload, clearRecentUploads } =
+    useBucketUploads();
   const [prefix, setPrefix, directoriesReady] = useDirectorySelection({
     queryParam: "prefix",
   });
@@ -126,28 +122,36 @@ export const BucketList = () => {
   const [filter, setFilter] = useState("");
   const [sort, setSort] = useState<SortState>({ key: "key", direction: "asc" });
   const requestRef = useRef(0);
+  const handledUploadKeysRef = useRef<Set<string>>(new Set());
 
-  const pinnedUploads = useMemo(() => {
-    const loadedKeys = new Set(
-      list
-        .map((item) => item.key)
-        .filter((key): key is string => Boolean(key)),
-    );
-    return recentUploads
-      .filter(
-        (item) =>
-          keyToDirectory(item.key) === prefix && !loadedKeys.has(item.key),
-      )
-      .map((item) => ({
-        key: item.key,
-        size: item.size,
-        uploaded: item.uploaded,
-      }));
-  }, [list, prefix, recentUploads]);
+  const pinnedUploads = useMemo(
+    () =>
+      recentUploads
+        .filter((item) => keyToDirectory(item.key) === prefix)
+        .map((item) => ({
+          key: item.key,
+          size: item.size,
+          uploaded: item.uploaded,
+        })),
+    [prefix, recentUploads],
+  );
+
+  const pinnedKeys = useMemo(
+    () => new Set(pinnedUploads.map((item) => item.key)),
+    [pinnedUploads],
+  );
+
+  const unpinnedList = useMemo(
+    () =>
+      list.filter(
+        (item) => !item.key || !pinnedKeys.has(item.key),
+      ),
+    [list, pinnedKeys],
+  );
 
   const filteredList = useMemo(() => {
     const query = filter.trim().toLowerCase();
-    const items = [...pinnedUploads, ...list].filter(
+    const items = [...pinnedUploads, ...unpinnedList].filter(
       (item) => !query || item.key?.toLowerCase().includes(query),
     );
     const pinOrder = new Map(
@@ -176,7 +180,7 @@ export const BucketList = () => {
       }
       return diff * direction;
     });
-  }, [filter, list, pinnedUploads, sort]);
+  }, [filter, pinnedUploads, sort, unpinnedList]);
 
   const handleSort = useCallback((key: SortKey) => {
     setSort((prev) =>
@@ -235,6 +239,27 @@ export const BucketList = () => {
       cancelled = true;
     };
   }, [directoriesReady, prefix, reloadKey]);
+
+  useEffect(() => {
+    const current = new Set(recentUploads.map((item) => item.key));
+    for (const key of handledUploadKeysRef.current) {
+      if (!current.has(key)) handledUploadKeysRef.current.delete(key);
+    }
+    const newKeys = recentUploads
+      .filter(
+        (item) =>
+          !handledUploadKeysRef.current.has(item.key) &&
+          keyToDirectory(item.key) === prefix,
+      )
+      .map((item) => item.key);
+    if (newKeys.length === 0) return;
+    for (const key of newKeys) handledUploadKeysRef.current.add(key);
+    setSelectedKeys((prev) => {
+      const next = new Set(prev);
+      for (const key of newKeys) next.add(key);
+      return next;
+    });
+  }, [prefix, recentUploads]);
 
   useEffect(() => {
     const available = new Set(
@@ -304,11 +329,6 @@ export const BucketList = () => {
           }
           return Array.from(merged.values());
         });
-        removeRecentUploads(
-          data.objects
-            .map((item) => item.key)
-            .filter((key): key is string => Boolean(key)),
-        );
         setCursor(data.cursor);
       }
     } catch (err) {
@@ -319,7 +339,7 @@ export const BucketList = () => {
         setLoading(false);
       }
     }
-  }, [cursor, loading, prefix, removeRecentUploads]);
+  }, [cursor, loading, prefix]);
 
   const handleToggleAll = useCallback(
     (checked: boolean) => {
@@ -521,7 +541,7 @@ export const BucketList = () => {
                     indeterminate={someSelected && !allSelected}
                     onCheckedChange={(checked) => handleToggleAll(checked)}
                     aria-label="选择全部"
-                    disabled={list.length === 0}
+                    disabled={filteredList.length === 0}
                   />
                   <SortButton
                     label="Key"
