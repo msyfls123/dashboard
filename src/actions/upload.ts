@@ -149,6 +149,47 @@ function normalizeEtag(raw: string): string {
 }
 
 export const upload = {
+  putLocal: defineAction({
+    accept: "form",
+    handler: async (formData: FormData, context) => {
+      if (!import.meta.env.DEV) {
+        throw new ActionError({
+          code: "FORBIDDEN",
+          message: "仅本地开发环境可用",
+        });
+      }
+      requireUser(context);
+      const rawKey = formData.get("key");
+      if (typeof rawKey !== "string") {
+        throw new ActionError({
+          code: "BAD_REQUEST",
+          message: "无效的对象 key",
+        });
+      }
+      const key = validateKey(rawKey);
+      const file = formData.get("file");
+      if (!(file instanceof File)) {
+        throw new ActionError({
+          code: "BAD_REQUEST",
+          message: "缺少上传文件",
+        });
+      }
+      const size = validateSize(file.size);
+      if (size > SINGLE_PUT_MAX_BYTES) {
+        throw new ActionError({
+          code: "BAD_REQUEST",
+          message: "本地直传仅支持单次 PUT，请使用较小的文件",
+        });
+      }
+      const overwrite = formData.get("overwrite") === "true";
+      await ensureCanWrite(key, overwrite);
+      const contentType = normalizeContentType(file.type);
+      const object = await env.bucket.put(key, file, {
+        httpMetadata: { contentType },
+      });
+      return { key, size: object.size, etag: object.etag };
+    },
+  }),
   presignPut: defineAction({
     input: z.object({
       key: z.string().min(1).max(MAX_KEY_LENGTH),

@@ -29,6 +29,7 @@ export function DirectoryPicker({
   const [pendingCommit, setPendingCommit] = useState<string | null>(null);
   const [error, setError] = useState<string | null>(null);
   const busyRef = useRef(false);
+  const inputRef = useRef<HTMLInputElement>(null);
 
   useEffect(() => {
     setDraft(normalizeDirectory(value));
@@ -101,6 +102,7 @@ export function DirectoryPicker({
       >
         <Autocomplete.InputGroup className="relative">
           <Autocomplete.Input
+            ref={inputRef}
             id={inputId}
             aria-label="目录路径"
             aria-invalid={Boolean(displayError)}
@@ -127,7 +129,11 @@ export function DirectoryPicker({
                 aria-label="回到根目录"
                 disabled={disabled}
                 onMouseDown={(event) => event.preventDefault()}
-                onClick={() => void commit("/")}
+                onClick={() => {
+                  setDraft("/");
+                  setError(null);
+                  inputRef.current?.focus();
+                }}
                 className="flex h-full w-7 items-center justify-center text-muted-foreground hover:text-foreground disabled:cursor-not-allowed disabled:opacity-50"
               >
                 <X className="size-4" />

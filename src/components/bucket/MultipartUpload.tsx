@@ -23,6 +23,7 @@ interface UploadItem {
   id: string;
   file: File;
   prefix: string;
+  localUpload: boolean;
 }
 
 export const MultipartUpload = () => {
@@ -39,6 +40,7 @@ export const MultipartUpload = () => {
   const [completedIds, setCompletedIds] = useState<Set<string>>(new Set());
   const [completedItems, setCompletedItems] = useState<UploadItem[]>([]);
   const [dragActive, setDragActive] = useState(false);
+  const [useCommonDev, setUseCommonDev] = useState(true);
 
   const appendFiles = useCallback((files: FileList | File[]) => {
     const next = Array.from(files);
@@ -102,11 +104,12 @@ export const MultipartUpload = () => {
       id: `${Date.now()}-${index}-${file.name}`,
       file,
       prefix,
+      localUpload: !useCommonDev,
     }));
     setUploadItems((prev) => [...prev, ...batch]);
     setWaitingFiles([]);
     if (fileRef.current) fileRef.current.value = "";
-  }, [directory, directoryError, waitingFiles]);
+  }, [directory, directoryError, useCommonDev, waitingFiles]);
 
   const handleDelete = useCallback((id: string) => {
     setUploadItems((prev) => prev.filter((item) => item.id !== id));
@@ -143,6 +146,19 @@ export const MultipartUpload = () => {
           onErrorChange={setDirectoryError}
           className="w-full max-w-sm"
         />
+        {import.meta.env.DEV ? (
+          <label className="flex h-9 items-center gap-2 text-sm text-slate-700">
+            <input
+              type="checkbox"
+              checked={useCommonDev}
+              onChange={(event) =>
+                setUseCommonDev(event.currentTarget.checked)
+              }
+              className="size-4"
+            />
+            走 common-dev 上传
+          </label>
+        ) : null}
         <Button
           size="lg"
           className="h-9"
@@ -209,6 +225,7 @@ export const MultipartUpload = () => {
             <SingleUpload
               file={item.file}
               prefix={item.prefix}
+              localUpload={item.localUpload}
               onDelete={() => handleDelete(item.id)}
               onCompleted={() => {
                 handleCompleted(item.id);

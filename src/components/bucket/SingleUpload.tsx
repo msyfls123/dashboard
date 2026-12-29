@@ -20,6 +20,7 @@ import { cn } from "@/utils/shadcn";
 interface SingleUploadProps {
   file: File;
   prefix?: string;
+  localUpload?: boolean;
   onDelete: () => void;
   onCompleted?: () => void;
 }
@@ -51,6 +52,7 @@ const errorMessageOf = (err: unknown, fallback: string) =>
 export const SingleUpload = ({
   file,
   prefix,
+  localUpload = false,
   onDelete,
   onCompleted,
 }: SingleUploadProps) => {
@@ -75,6 +77,47 @@ export const SingleUpload = ({
     const contentType = file.type || "application/octet-stream";
     const askOverwrite = () =>
       window.confirm(`目标文件已存在：${key}\n是否覆盖？`);
+
+    if (localUpload) {
+      setTotalParts(1);
+      setUploadedCount(0);
+      if (file.size > SINGLE_PUT_MAX_BYTES) {
+        setErrorMessage("本地 Miniflare 直传仅支持单次 PUT，请改用 common-dev 上传");
+        setStatus(Status.Error);
+        return;
+      }
+      setStatus(Status.Uploading);
+      let overwrite = false;
+      try {
+        for (;;) {
+          const formData = new FormData();
+          formData.append("key", key);
+          formData.append("overwrite", String(overwrite));
+          formData.append("file", file, file.name);
+          const result = await actions.upload.putLocal(formData);
+          if (result.error) {
+            if (result.error.code === "CONFLICT") {
+              if (!overwrite && askOverwrite()) {
+                overwrite = true;
+                continue;
+              }
+              setStatus(Status.Aborted);
+              return;
+            }
+            throw new Error(result.error.message);
+          }
+          setUploadedCount(1);
+          setStatus(Status.Completed);
+          onCompleted?.();
+          return;
+        }
+      } catch (err) {
+        console.error("Upload failed", err);
+        setErrorMessage(errorMessageOf(err, "上传失败"));
+        setStatus(Status.Error);
+      }
+      return;
+    }
 
     if (file.size <= SINGLE_PUT_MAX_BYTES) {
       setTotalParts(1);

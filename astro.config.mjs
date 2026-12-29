@@ -15,7 +15,9 @@ export default defineConfig({
   }),
   security: {
     checkOrigin: false,
-    actionBodySizeLimit: 20 * 1024 * 1024,
+    // Local Miniflare uploads use a single PUT action for files up to
+    // SINGLE_PUT_MAX_BYTES (32 MB), plus multipart form overhead.
+    actionBodySizeLimit: 33 * 1024 * 1024,
   },
 
   integrations: [react()],
