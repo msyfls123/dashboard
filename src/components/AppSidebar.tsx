@@ -20,8 +20,13 @@ export interface NavLink {
   url: string;
 }
 
-interface AppSidebarProps {
+export interface NavLinkGroup {
+  label: string;
   links: NavLink[];
+}
+
+interface AppSidebarProps {
+  links: NavLinkGroup[];
   user?: { email: string } | null;
   returnTo?: string;
   versionId?: string;
@@ -63,29 +68,31 @@ export function AppSidebar({
       </SidebarHeader>
 
       <SidebarContent>
-        <SidebarGroup>
-          <SidebarGroupLabel>Navigation</SidebarGroupLabel>
-          <SidebarGroupContent>
-            <SidebarMenu>
-              {links.map((link) => (
-                <SidebarMenuItem key={link.title}>
-                  <SidebarMenuButton
-                    render={
-                      <a
-                        href={link.url}
-                        target={isExternal(link.url) ? "_blank" : undefined}
-                        rel={isExternal(link.url) ? "noreferrer" : undefined}
-                      />
-                    }
-                    tooltip={link.title}
-                  >
-                    <span>{link.title}</span>
-                  </SidebarMenuButton>
-                </SidebarMenuItem>
-              ))}
-            </SidebarMenu>
-          </SidebarGroupContent>
-        </SidebarGroup>
+        {links.map((group) => (
+          <SidebarGroup key={group.label}>
+            <SidebarGroupLabel>{group.label}</SidebarGroupLabel>
+            <SidebarGroupContent>
+              <SidebarMenu>
+                {group.links.map((link) => (
+                  <SidebarMenuItem key={link.title}>
+                    <SidebarMenuButton
+                      render={
+                        <a
+                          href={link.url}
+                          target={isExternal(link.url) ? "_blank" : undefined}
+                          rel={isExternal(link.url) ? "noreferrer" : undefined}
+                        />
+                      }
+                      tooltip={link.title}
+                    >
+                      <span>{link.title}</span>
+                    </SidebarMenuButton>
+                  </SidebarMenuItem>
+                ))}
+              </SidebarMenu>
+            </SidebarGroupContent>
+          </SidebarGroup>
+        ))}
       </SidebarContent>
 
       <SidebarFooter>

@@ -7,7 +7,7 @@ import {
 } from "react";
 
 import { DashboardShell } from "@/components/DashboardShell";
-import type { NavLink } from "@/components/AppSidebar";
+import type { NavLinkGroup } from "@/components/AppSidebar";
 import { ExercisePanel } from "@/components/health/ExercisePanel";
 import { ProfilePanel } from "@/components/health/ProfilePanel";
 import {
@@ -29,7 +29,7 @@ function CalorieChartFallback() {
 }
 
 interface HealthPageProps {
-  links: NavLink[];
+  links: NavLinkGroup[];
   user: { email: string };
   returnTo: string;
   versionId?: string;

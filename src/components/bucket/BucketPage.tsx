@@ -1,4 +1,4 @@
-import type { NavLink } from "@/components/AppSidebar";
+import type { NavLinkGroup } from "@/components/AppSidebar";
 import { DashboardShell } from "@/components/DashboardShell";
 import { BucketDirectoriesProvider } from "@/components/bucket/directories-context";
 import { BucketUploadsProvider } from "@/components/bucket/uploads-context";
@@ -7,7 +7,7 @@ import { GridBackground } from "@/components/bucket/GridBackground";
 import { MultipartUpload } from "@/components/bucket/MultipartUpload";
 
 interface BucketPageProps {
-  links: NavLink[];
+  links: NavLinkGroup[];
   user?: { email: string } | null;
   returnTo?: string;
   versionId?: string;

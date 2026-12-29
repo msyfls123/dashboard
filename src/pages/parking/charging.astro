@@ -1,13 +1,21 @@
 ---
 import Layout from "../../layouts/Layout.astro";
-import { ChargingSpot } from '../../components/ChargingSpot';
+import { ChargingSpot } from "../../components/ChargingSpot";
+import { NAV_LINKS } from "../../consts/nav";
+
+export const prerender = false;
+
+const user = Astro.locals.user;
 
 Astro.locals.title = "Charging Spot";
 ---
 
 <Layout>
-    <div class="px-8 py-15">
-        Charging Spot
-        <ChargingSpot client:load/>
-    </div>
+    <ChargingSpot
+        client:load
+        links={NAV_LINKS}
+        user={user ? { email: user.email } : null}
+        returnTo={Astro.url.href}
+        versionId={Astro.locals.versionId}
+    />
 </Layout>

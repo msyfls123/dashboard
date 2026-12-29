@@ -1,10 +1,10 @@
 import { DashboardShell } from "@/components/DashboardShell";
 import { Quote } from "@/components/Quote";
-import type { NavLink } from "@/components/AppSidebar";
+import type { NavLinkGroup } from "@/components/AppSidebar";
 
 interface HomeProps {
   quote: string;
-  links: NavLink[];
+  links: NavLinkGroup[];
   user?: { email: string } | null;
   returnTo?: string;
   versionId?: string;

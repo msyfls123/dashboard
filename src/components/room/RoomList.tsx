@@ -9,8 +9,9 @@ import {
 } from "lucide-react";
 import { useCallback, useState, type FormEvent } from "react";
 
-import type { NavLink } from "@/components/AppSidebar";
+import type { NavLinkGroup } from "@/components/AppSidebar";
 import { DashboardShell } from "@/components/DashboardShell";
+import { GridBackground } from "@/components/bucket/GridBackground";
 import { Button, buttonVariants } from "@/components/ui/button";
 import { Input } from "@/components/ui/input";
 import {
@@ -26,7 +27,7 @@ import { ROOM_LIMITS, type RoomSummary } from "@/lib/room/types";
 const PARTICIPANT_OPTIONS = ["2", "3", "4"] as const;
 
 interface RoomListProps {
-  links: NavLink[];
+  links: NavLinkGroup[];
   user: { email: string };
   returnTo: string;
   versionId?: string;
@@ -158,6 +159,7 @@ export function RoomList({
       user={user}
       returnTo={returnTo}
       versionId={versionId}
+      background={<GridBackground />}
     >
       <section className="mt-8 max-w-5xl space-y-5 md:mt-0">
         <header>

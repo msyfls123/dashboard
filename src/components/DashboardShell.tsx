@@ -1,6 +1,6 @@
 import type { ReactNode } from "react";
 
-import { AppSidebar, type NavLink } from "@/components/AppSidebar";
+import { AppSidebar, type NavLinkGroup } from "@/components/AppSidebar";
 import { LoginLink, UserAvatarMenu } from "@/components/UserMenu";
 import {
   SidebarInset,
@@ -10,7 +10,7 @@ import {
 import { TooltipProvider } from "@/components/ui/tooltip";
 
 interface DashboardShellProps {
-  links: NavLink[];
+  links: NavLinkGroup[];
   user?: { email: string } | null;
   returnTo?: string;
   versionId?: string;
@@ -66,7 +66,7 @@ export function DashboardShell({
               </header>
 
               <nav className="mt-4 flex flex-wrap gap-2">
-                {links.map((link) => (
+                {links.flatMap((group) => group.links).map((link) => (
                   <a
                     key={link.title}
                     href={link.url}

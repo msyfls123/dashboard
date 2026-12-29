@@ -24,8 +24,9 @@ import {
   type FormEvent,
 } from "react";
 
-import type { NavLink } from "@/components/AppSidebar";
+import type { NavLinkGroup } from "@/components/AppSidebar";
 import { DashboardShell } from "@/components/DashboardShell";
+import { GridBackground } from "@/components/bucket/GridBackground";
 import { RoomAvatar } from "@/components/room/RoomAvatar";
 import { RoomDebugPanel } from "@/components/room/RoomDebugPanel";
 import { MobileRoomOverlay } from "@/components/room/MobileRoomOverlay";
@@ -46,7 +47,7 @@ import {
 } from "@/lib/room/types";
 
 interface RoomPageProps {
-  links: NavLink[];
+  links: NavLinkGroup[];
   user: { email: string };
   returnTo: string;
   versionId?: string;
@@ -758,6 +759,7 @@ export function RoomPage({
         user={user}
         returnTo={returnTo}
         versionId={versionId}
+        background={<GridBackground />}
       >
         <section className="mt-8 max-w-5xl space-y-5 md:mt-0">
           <header className="flex items-center justify-between gap-4">
@@ -779,6 +781,7 @@ export function RoomPage({
         user={user}
         returnTo={returnTo}
         versionId={versionId}
+        background={<GridBackground />}
       >
         <section className="mt-8 max-w-5xl space-y-5 md:mt-0">
           <header className="flex items-center justify-between gap-4">
@@ -855,6 +858,7 @@ export function RoomPage({
       user={user}
       returnTo={returnTo}
       versionId={versionId}
+      background={<GridBackground />}
     >
       <section className="mt-8 max-w-7xl space-y-5 md:mt-0">
         <header className="flex flex-wrap items-start justify-between gap-4">
